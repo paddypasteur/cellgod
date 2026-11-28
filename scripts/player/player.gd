@@ -198,9 +198,8 @@ enum PodState { IDLE, WINDUP, EXTENDING, SWEEPING, HOLDING, RETRACTING }
 ## 后坐期间不吃移动输入的时间（秒），之后后退的速度很快衰减掉
 @export var recoil_control_time: float = 0.1
 ## 命中粒子沿冲击方向（刃的运动方向）从目标的另一侧迸出（开发者 2026-11-28："穿过去从另一侧迸出"）。
-## 胞质 / 膜的颜色（白盒纯色）。胞质用乳白：淡黄会和准星、目标标记的黄色撞色（截图确认）
+## 溅射的兜底颜色：目标没有 CellLook 时用；有的话用目标自己的膜色提亮（"白"只留给命中那一闪）
 @export var fx_cytoplasm_color: Color = Color(1.0, 0.97, 0.9)
-@export var fx_membrane_color: Color = Color(0.45, 0.6, 0.25)
 
 @export_group("连招弹射")
 ## 是否拥有弹射能力。2026-11-26 起弹射降级为"装备/符文授予的能力"，默认没有。
@@ -317,11 +316,17 @@ enum PodState { IDLE, WINDUP, EXTENDING, SWEEPING, HOLDING, RETRACTING }
 ## 拖尾（2026-11-28 开发者："应该是在它后面形成一种类似于拖尾的效果"）：
 ## 不是刀"喷"出粒子，是刀"路过"、粒子留在原地慢慢淡掉，标出刀走过的路。从刃后面那条薄边上生成
 @export var trail_enabled: bool = true
+## 2026-11-28 晚 开发者看到"旁边空地上一坨"：挥空时 180 颗挂在半空 0.35 秒。稀疏比密集好读——砍到约 1/5，
+## 只在刀最快的那一段发，丝缕顺着运动方向拉长，读成一道划痕而不是一团云
 ## 颗粒（小液滴）和丝缕（细长条）同时存在的上限
-@export var trail_mote_amount: int = 120
-@export var trail_strand_amount: int = 60
+@export var trail_mote_amount: int = 24
+@export var trail_strand_amount: int = 12
 ## 留多久（秒）
-@export var trail_lifetime: float = 0.35
+@export var trail_lifetime: float = 0.2
+## 只在刀速达到这一刀峰值的这个比例以上时发（起手和收尾不发）
+@export_range(0.0, 1.0) var trail_speed_fraction: float = 0.6
+## 丝缕的长度（米）：越长越像划痕
+@export var trail_strand_length: float = 0.6
 ## 生成时自己的初速度上限（米/秒）。要很小：大了就又变成"喷"
 @export var trail_max_speed: float = 0.3
 
@@ -985,7 +990,10 @@ func _update_cell_motion(delta: float) -> void:
 func _update_trail(attacking: bool, speed: float) -> void:
     if _trail_motes == null:
         return
-    var on: bool = trail_enabled and attacking and _blade_len > 0.4 and speed > 3.0
+    # 这一刀的峰值角速度估计：平均角速度 × 速度曲线带来的峰值倍数（进度² 的末端是 2 倍，平滑曲线是 1.5 倍）
+    var mean_speed: float = absf(_swing_end - _swing_start) / maxf(_swing_duration, 0.001)
+    var peak: float = mean_speed * lerpf(swing_ease_power, 1.5, swing_end_soften)
+    var on: bool = trail_enabled and attacking and _pod_state == PodState.SWEEPING and _blade_len > 0.4             and speed > peak * trail_speed_fraction
     _trail_motes.emitting = on
     _trail_strands.emitting = on
     if not on:
@@ -1077,7 +1085,7 @@ func _make_trail_particles(node_name: String, amount: int, strands: bool) -> CPU
         var strand := CylinderMesh.new()
         strand.top_radius = 0.006
         strand.bottom_radius = 0.014
-        strand.height = 0.3
+        strand.height = trail_strand_length
         strand.radial_segments = 4
         strand.rings = 1
         strand.material = m
@@ -1323,8 +1331,8 @@ func _deal_hit(target: Object, direction: Vector3) -> void:
         hit_stop.call(&"trigger", tier.get_hitstop())
 
 
-## 命中特效：放在真实接触点（刃碰到的目标表面那一点），胞质朝刀来的那一侧溅起（空心锥）。
-## 2026-11-28 开发者："一个东西打到一个上面去，它周围的灰尘会反方向地溅起来"；策划查证撞击溅射锥轴反平行于撞击方向
+## 命中特效：一闪和斩痕画在目标自己的膜上（show_hit_mark），溅射从真实接触点朝刀来的那一侧出（HitFx）。
+## 总寿命 < 轻击最短出刀间隔：下一刀来之前清干净（DESIGN《命中特效的结构》）
 func _spawn_hit_fx(target: Node3D, tier: HitTier) -> void:
     if target == null or tier == null:
         return
@@ -1332,17 +1340,33 @@ func _spawn_hit_fx(target: Node3D, tier: HitTier) -> void:
     var slash: Vector3 = _swing_axis.cross(_pod_dir()).normalized() * signf(_swing_end - _swing_start)
     var point: Vector3
     var normal: Vector3
+    var radius: float = 0.45
     if target.has_method(&"surface_point_near"):
         var res: Array = target.call(&"surface_point_near", _last_contact)
         point = res[0]
         normal = res[1]
+        radius = float(res[2]) if res.size() >= 3 else 0.45
     else:
         var radius_v: Variant = target.get("body_radius")
-        var radius: float = float(radius_v) if radius_v != null else 0.6
+        radius = float(radius_v) if radius_v != null else 0.6
         normal = (_last_contact - target.global_position).normalized()
         point = target.global_position + normal * radius
+    var life: float = _fx_max_life()
+    if target.has_method(&"show_hit_mark"):
+        target.call(&"show_hit_mark", point, normal, slash, life)
+    # 溅射用目标自己的膜色提亮，不用白（"白"只在一闪里）
+    var color: Color = fx_cytoplasm_color
+    var look_v: Variant = target.get("look")
+    if look_v is CellLook:
+        color = (look_v as CellLook).membrane_color.lightened(0.35)
     var parent: Node = get_tree().current_scene if get_tree().current_scene != null else get_parent()
-    HitFx.spawn(parent, point, normal, slash, tier, fx_cytoplasm_color, fx_membrane_color)
+    HitFx.spawn(parent, point, normal, slash, tier, radius, life, color)
+
+
+## 命中特效最多活多久：轻击最短出刀间隔（连段中：后摇 + 缩短的前摇 + 挥扫）的 90%
+func _fx_max_life() -> float:
+    var interval: float = light_recovery_time + light_windup_time * light_combo_windup_scale + light_swing_time
+    return interval * 0.9
 
 
 ## 把观感资源套到身体、伪足、鼓包上，并在身体里放一个实核。

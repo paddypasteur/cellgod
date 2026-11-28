@@ -39,6 +39,16 @@ uniform float hit_dent = 0.0;
 uniform float hit_dent_radius = 0.4;
 uniform float hit_bend = 0.0;
 uniform float hit_bend_falloff = 0.6;
+// 命中"一闪"和斩痕（DESIGN《命中特效的结构》2026-11-28）：画在膜上，所以永远在目标轮廓之内。
+// 一闪：接触点周围一片白，只亮 1–4 帧——"白"只该出现在这一层
+uniform float hit_flash = 0.0;
+uniform float hit_flash_radius = 0.35;
+// 斩痕：沿刀的运动方向横过接触点的一道痕（模型空间方向，已投影到接触点切平面）；半长、宽（米）
+uniform float hit_mark = 0.0;
+uniform vec3 hit_mark_dir = vec3(1.0, 0.0, 0.0);
+uniform float hit_mark_half_len = 0.4;
+uniform float hit_mark_width = 0.05;
+uniform vec4 hit_mark_color : source_color = vec4(1.0, 0.85, 0.55, 1.0);
 // 0 = 软膜；1 = 聚合成刃（不起伏、不透明、高光更锐）
 uniform float hardness : hint_range(0.0, 1.0) = 0.0;
 // 质量偏移（模型空间方向 × 量）：这一侧鼓出去、背面凹进来。0 = 不变形
@@ -98,6 +108,8 @@ varying float v_fade;
 varying float v_edge;
 // 这一点的硬度（前缘硬、后缘软）
 varying float v_hard;
+// 原始（未形变）的模型空间位置，一闪和斩痕按它算，痕迹不会随膜的流动滑走
+varying vec3 v_rest;
 
 float wobble(vec3 p, float t) {
     return sin(p.x * flow_scale + t * 1.3)
@@ -114,6 +126,7 @@ vec3 rotate_axis(vec3 v, vec3 k, float a) {
 
 void vertex() {
     vec3 rest = VERTEX;
+    v_rest = rest;
     float r = length(rest);
     vec3 u = rest / max(r, 0.0001);
     vec3 n = NORMAL;
@@ -210,9 +223,19 @@ void fragment() {
     // 刃的两条长边：和膜一样的白边（见 pod_edge_rim 的说明）
     rim = max(rim, smoothstep(1.0 - pod_edge_rim, 1.0, v_edge) * smoothstep(0.05, 0.25, v_blade));
     ALBEDO = base_color.rgb;
+    // 命中：一闪（接触点一片白）+ 斩痕（横过接触点的一道亮痕）。离接触点所在的那一面很远的点（身体另一面）自然落不进去
+    vec3 hd = v_rest - hit_pos;
+    float flash = hit_flash * exp(-dot(hd, hd) / (hit_flash_radius * hit_flash_radius));
+    float along = dot(hd, hit_mark_dir);
+    float perp = length(hd - hit_mark_dir * along);
+    float mark = hit_mark * (1.0 - smoothstep(hit_mark_width * 0.5, hit_mark_width, perp))
+        * (1.0 - smoothstep(hit_mark_half_len * 0.6, hit_mark_half_len, abs(along)));
+    ALBEDO = mix(ALBEDO, vec3(1.0), clamp(flash, 0.0, 1.0));
+    ALBEDO = mix(ALBEDO, hit_mark_color.rgb, clamp(mark, 0.0, 1.0));
     // 边缘处不透明度拉高：剪影是实的，只有中间是透的
     ALPHA = clamp(mix(body_alpha, 1.0, hard) + rim * 0.7, 0.0, 1.0) * v_fade;
-    EMISSION = rim_color.rgb * rim * rim_strength * v_fade;
+    EMISSION = rim_color.rgb * rim * rim_strength * v_fade + vec3(1.0) * flash * 2.5 + hit_mark_color.rgb * mark * 1.5;
+    ALPHA = max(ALPHA, clamp(max(flash, mark), 0.0, 1.0));
     ROUGHNESS = mix(0.55, 0.12, hard);
     SPECULAR = mix(0.35, 0.9, hard);
 }

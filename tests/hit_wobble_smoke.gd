@@ -103,6 +103,27 @@ func _impact_test() -> void:
         and absf(heavy.get_hitstop() - HitTier.make("", 2.5).get_hitstop()) < 0.0001)
 
 
+## 命中溅射的两条硬规矩（DESIGN《命中特效的结构》）：飞不出目标半径；总寿命内清干净
+func _hit_fx_test() -> void:
+    var boss := HitTier.make("Boss", 5.0)
+    var holder := Node3D.new()
+    root.add_child(holder)
+    HitFx.spawn(holder, Vector3.ZERO, Vector3.RIGHT, Vector3.LEFT, boss, 0.45, 0.33, Color.WHITE)
+    var fx: HitFx = holder.get_child(0) as HitFx
+    var max_dist: float = 0.0
+    var max_alpha_late: float = 0.0
+    for i: int in 40:
+        fx._process(1.0 / 60.0)
+        for j: int in fx._pos.size():
+            max_dist = maxf(max_dist, fx._pos[j].length())
+            if fx._age >= 0.33:
+                # 无界面模式的渲染器不保存实例颜色，直接问它算出来的不透明度
+                max_alpha_late = maxf(max_alpha_late, fx.alpha_of(j))
+    _check("溅射：最强一档也飞不出目标半径（0.45 米）", max_dist <= 0.45, "最远 %.2f 米" % max_dist)
+    _check("溅射：总寿命（0.33 秒）到了全部透明", max_alpha_late < 0.01, "残留不透明度 %.2f" % max_alpha_late)
+    holder.queue_free()
+
+
 func _bend_now() -> float:
     var m: ShaderMaterial = _enemy._material
     return absf(float(m.get_shader_parameter(&"hit_bend"))) + absf(float(m.get_shader_parameter(&"hit_dent")))
@@ -111,6 +132,9 @@ func _bend_now() -> float:
 # 用 _process：命中定格时物理帧停了，但 _process 还在跑，正好检查"定格期间纹丝不动"
 func _process(delta: float) -> bool:
     _frame += 1
+    if _frame == 1:
+        # 要在场景树里才能建特效，第一帧再测
+        _hit_fx_test()
     var hit_stop: Node = root.get_node_or_null(^"HitStop")
     var frozen: bool = hit_stop != null and hit_stop.call(&"is_active")
     if _frame < 60:

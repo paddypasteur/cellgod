@@ -45,6 +45,16 @@ extends Resource
 @export var splash_cone_deg: float = 125.0
 @export_range(0.0, 0.95) var splash_hollow: float = 0.6
 @export_range(0.0, 1.0) var splash_toward_incoming: float = 0.6
+## 2026-11-28 晚 命中特效按行业做法重写（DESIGN《命中特效的结构》）：
+## 溅射层时长（秒，60 帧下 8–16 帧）、碎屑收尾时长。两者之和还会被"轻击最短出刀间隔"截短
+@export var splash_time: float = 0.2
+@export var debris_time: float = 0.1
+## 溅射最远飞多远（相对目标半径）。飞出去的部分越少，越不会"在旁边空地上一坨"
+@export_range(0.1, 2.0) var splash_reach_ratio: float = 0.7
+## 拉长条：全速时长度是静止长度的多少倍（加 1）。小球做不出速度感
+@export var streak_stretch: float = 3.0
+## 碎屑数量是主溅射的多少
+@export_range(0.0, 1.0) var debris_ratio: float = 0.3
 
 static var _default: ImpactConfig = null
 

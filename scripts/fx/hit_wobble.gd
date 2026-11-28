@@ -21,6 +21,19 @@ extends Resource
 @export var bounce_hz: float = 3.0
 @export_range(0.05, 1.0) var damping_ratio: float = 0.3
 
+@export_group("一闪与斩痕（画在膜上，永远在轮廓之内）")
+## 一闪的时长（秒，真实时间）：1–4 帧。原神那种"冲击帧"——恰好一到两帧、纯白盖住一片（DESIGN《命中特效的结构》）
+@export var flash_time: float = 0.05
+## 一闪的范围（相对身体半径）
+@export var flash_radius_ratio: float = 0.8
+## 斩痕：亮多久（秒，真实时间，还会被调用方给的上限截短）、半长（相对身体半径）、宽（米）
+@export var mark_time: float = 0.25
+@export var mark_half_len_ratio: float = 0.9
+@export var mark_width: float = 0.06
+
+var _flash_start_usec: int = -1
+var _mark_life: float = 0.0
+
 var _pending: bool = false
 var _pending_amp: float = 0.0
 var _hit_pos_local: Vector3 = Vector3.ZERO
@@ -78,3 +91,39 @@ func update(delta: float, material: ShaderMaterial, frozen: bool) -> void:
 
 func is_moving() -> bool:
     return _pending or _bend != 0.0 or _dent_t >= 0.0
+
+
+## 记一次"一闪 + 斩痕"。和弯曲不同，这两样就该在命中定格那几帧亮，所以立刻写进材质、按真实时间淡掉
+func strike(mesh: Node3D, world_point: Vector3, world_normal: Vector3, world_slash: Vector3,
+        radius: float, max_life: float, material: ShaderMaterial) -> void:
+    var xf: Transform3D = mesh.global_transform if mesh.is_inside_tree() else mesh.transform
+    var inv: Transform3D = xf.affine_inverse()
+    # 斩痕贴着表面：刀的运动方向去掉法线分量，躺在接触点的切平面里
+    var tangent: Vector3 = world_slash - world_normal * world_slash.dot(world_normal)
+    if tangent.length_squared() < 0.0001:
+        tangent = world_normal.cross(Vector3.UP)
+    var local_dir: Vector3 = (inv.basis * tangent).normalized()
+    # 弯曲也用这个表面点（hit() 给的是刃上的点，在身体外面），否则定格一结束斩痕会跳到刃那里去
+    _hit_pos_local = inv * world_point
+    material.set_shader_parameter(&"hit_pos", _hit_pos_local)
+    material.set_shader_parameter(&"hit_mark_dir", local_dir)
+    material.set_shader_parameter(&"hit_flash_radius", radius * flash_radius_ratio)
+    material.set_shader_parameter(&"hit_mark_half_len", radius * mark_half_len_ratio)
+    material.set_shader_parameter(&"hit_mark_width", mark_width)
+    material.set_shader_parameter(&"hit_flash", 1.0)
+    material.set_shader_parameter(&"hit_mark", 1.0)
+    _flash_start_usec = Time.get_ticks_usec()
+    _mark_life = minf(mark_time, max_life)
+
+
+## 每个渲染帧调用（命中定格时也要跑）
+func update_marks(material: ShaderMaterial) -> void:
+    if _flash_start_usec < 0:
+        return
+    var t: float = (Time.get_ticks_usec() - _flash_start_usec) / 1_000_000.0
+    material.set_shader_parameter(&"hit_flash", 1.0 if t < flash_time else 0.0)
+    # 斩痕：前一半保持，后一半淡掉
+    var m: float = 1.0 - clampf((t - _mark_life * 0.5) / maxf(_mark_life * 0.5, 0.001), 0.0, 1.0)
+    material.set_shader_parameter(&"hit_mark", m)
+    if t > maxf(flash_time, _mark_life):
+        _flash_start_usec = -1

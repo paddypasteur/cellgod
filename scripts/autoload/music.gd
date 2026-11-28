@@ -6,8 +6,9 @@ extends Node
 const MUSIC: AudioStream = preload("res://audio/body_theme_loop.ogg")
 const BUS_NAME: StringName = &"Music"
 
-## 音乐总线的音量（分贝）。默认偏小，垫在底下，不抢命中音效。音效走 Master，不受这个影响
-@export var volume_db: float = -14.0:
+## 音乐总线的音量（分贝）。2026-11-28 开发者："音乐给的音量太小了，我基本上听不到"（原来 -14）。
+## 现在要能听清旋律但不盖过命中音效。音效走 Master，不受这个影响
+@export var volume_db: float = -6.0:
     set(value):
         volume_db = value
         _apply_volume()

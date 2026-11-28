@@ -2,8 +2,7 @@ class_name Enemy
 extends CharacterBody3D
 ## 原型敌人：只有一种、只有一招，用来解除"场上没有威胁"这个测试盲区。
 ## 行为：在玩家周围某个方位悬浮游走 → 前摇（膨胀变色）→ 朝玩家冲刺 → 硬直 → 回到游走。
-## 每只敌人记住自己相对玩家的方位（上方的一直在上方、下方的一直在下方），
-## 这样才能检验"被上下方的敌人攻击时反应得过来吗"。
+## 2026-11-28 起各只敌人的方位互相排斥、铺满玩家周围的球面（以前是守着出生方位转圈的脚手架）。
 ## 刻意不做寻路、多招式、互相配合，见 CLAUDE.md《下一步》第 2 步。
 
 enum State { APPROACH, WINDUP, ATTACK, RECOVER, HITSTUN, DEAD }
@@ -38,8 +37,15 @@ signal died
 @export var acceleration: float = 3.0
 ## 和玩家保持的距离（米）
 @export var preferred_distance: float = 5.0
-## 绕玩家水平游走的角速度（度/秒）。只绕竖直轴转，所以上方的敌人始终在上方
-@export var orbit_speed_deg: float = 20.0
+## 占住球面（2026-11-28 开发者："敌人很有很大概率完全聚集在我的所有视线之内，就我的前面……后面、剩下几个维度就是完全可退的"）。
+## 以前每只敌人守着出生时的方位、绕竖直轴转圈（测试上下威胁用的脚手架），已删。
+## 现在每只敌人的方位（以玩家为球心）和其他敌人互相排斥，自然铺满球面；玩家转身不会把它们拽到眼前
+## 方位之间互相推开的力度（越大散得越快）
+@export var spread_strength: float = 1.5
+## 往镜头视野外推的力度：挤在玩家正前方的会慢慢挪到侧面、上下、身后。0 = 不管视野。先给弱
+@export var out_of_view_strength: float = 0.1
+## 方位的上下限（方位向量的高度分量）：不让所有敌人都挤到正上正下
+@export_range(0.0, 1.0) var max_vertical: float = 0.85
 ## 离玩家的距离和 preferred_distance 相差多少以内，才允许发起攻击
 @export var engage_tolerance: float = 1.5
 
@@ -93,9 +99,6 @@ signal died
 @export var color_windup: Color = Color(1.0, 0.45, 0.1)
 @export var color_attack: Color = Color(1.0, 0.15, 0.1)
 @export var color_recover: Color = Color(0.3, 0.35, 0.25)
-@export var color_hurt: Color = Color(1.0, 1.0, 1.0)
-## 受击闪白的时长（秒）
-@export var hurt_flash_time: float = 0.12
 ## 头顶文字里的 ↑ / ↓：比玩家高/低超过这么多米才显示。只是"看不清时的兜底"，不取代空间感知
 @export var label_height_threshold: float = 1.5
 ## 用于竞技场边界约束的半径，要和碰撞形状一致
@@ -106,10 +109,10 @@ var health: float = 0.0
 var _state: State = State.APPROACH
 var _state_timer: float = 0.0
 var _cooldown: float = 0.0
-var _flash_timer: float = 0.0
 ## 相对玩家的方位，游走时绕竖直轴慢慢转
 var _home_dir: Vector3 = Vector3.FORWARD
-var _orbit_sign: float = 1.0
+## 所有活着的敌人（方位互相排斥用）
+static var _all: Array[Enemy] = []
 var _attack_dir: Vector3 = Vector3.FORWARD
 var _lunge_travelled: float = 0.0
 var _attack_landed: bool = false
@@ -134,7 +137,8 @@ func _ready() -> void:
     add_to_group(&"enemy")
     health = max_health
     _spawn_position = global_position
-    _orbit_sign = 1.0 if randf() < 0.5 else -1.0
+    _all.append(self)
+    tree_exiting.connect(func() -> void: _all.erase(self))
     _cooldown = randf_range(attack_cooldown_min, attack_cooldown_max)
     hit_wobble = hit_wobble.duplicate() if hit_wobble != null else HitWobble.new()
     _apply_look()
@@ -170,7 +174,6 @@ func _physics_process(delta: float) -> void:
         if _player == null:
             return
     _state_timer -= delta
-    _flash_timer = maxf(_flash_timer - delta, 0.0)
     # 冲刺的最后一帧状态会切到硬直，但这一帧的位移仍属于冲刺，所以在状态机之前记下来
     var was_attacking: bool = _state == State.ATTACK
 
@@ -261,12 +264,34 @@ func _respawn() -> void:
 
 ## 朝"玩家位置 + 自己方位 × 保持距离"这个岗位飘过去，带减速到达，避免在岗位上来回震荡
 func _steer_to_post(delta: float, speed_scale: float) -> void:
-    _home_dir = _home_dir.rotated(Vector3.UP, deg_to_rad(orbit_speed_deg) * _orbit_sign * delta)
+    _update_home_dir(delta)
     var post: Vector3 = _player.global_position + _home_dir * preferred_distance
     var to_post: Vector3 = post - global_position
     var arrive: float = clampf(to_post.length() / 2.0, 0.0, 1.0)
     var desired: Vector3 = to_post.normalized() * move_speed * arrive * speed_scale
     velocity = velocity.lerp(desired, 1.0 - exp(-acceleration * delta))
+
+
+## 方位在以玩家为球心的球面上移动：被其他敌人的方位推开，被镜头正前方推开
+func _update_home_dir(delta: float) -> void:
+    var push := Vector3.ZERO
+    for other: Enemy in _all:
+        if other == self or not is_instance_valid(other) or other._state == State.DEAD:
+            continue
+        var d: Vector3 = _home_dir - other._home_dir
+        var dist2: float = maxf(d.length_squared(), 0.01)
+        push += d / dist2
+    var cam: Camera3D = get_viewport().get_camera_3d()
+    if cam != null and out_of_view_strength > 0.0:
+        var fwd: Vector3 = -cam.global_basis.z
+        var in_front: float = maxf(_home_dir.dot(fwd), 0.0)
+        push -= fwd * in_front * out_of_view_strength * 2.0
+    # 只保留沿球面的分量（不改距离），再走一小步
+    push -= _home_dir * push.dot(_home_dir)
+    _home_dir = (_home_dir + push * spread_strength * delta).normalized()
+    if absf(_home_dir.y) > max_vertical:
+        _home_dir.y = signf(_home_dir.y) * max_vertical
+        _home_dir = _home_dir.normalized()
 
 
 ## 用和玩家的距离而不是"到没到岗位"来判断：玩家贴着竞技场边缘时岗位可能在界外，永远到不了
@@ -318,7 +343,21 @@ func _apply_arena_bounds() -> void:
 
 
 ## 玩家伪足命中时调用（和靶子同一个接口）
-## 身体表面上离 p 最近的点和那里的外法线（世界坐标）：[点, 法线]。
+## 命中的"一闪 + 斩痕"：画在自己的膜上（所以永远在轮廓之内）。point / normal = 表面接触点和外法线，
+## slash = 刀在接触点的运动方向，max_life = 这一下的特效最多活多久（秒，调用方按"下一刀之前清干净"给）
+func show_hit_mark(point: Vector3, normal: Vector3, slash: Vector3, max_life: float) -> void:
+    var body := _mesh.mesh as CapsuleMesh
+    var radius: float = body.radius if body != null else 0.45
+    hit_wobble.strike(_mesh, point, normal, slash, radius, max_life, _material)
+
+
+func _process(_delta: float) -> void:
+    # 一闪和斩痕按真实时间走：命中定格（时间冻结）那几帧正是它该亮的时候
+    if _material != null:
+        hit_wobble.update_marks(_material)
+
+
+## 身体表面上离 p 最近的点和那里的外法线（世界坐标）：[点, 法线, 半径]。
 ## 命中粒子要从这里溅起（2026-11-28 开发者："在一个莫名其妙的旁边的空地上产生粒子"——以前按"另一侧"算的点对杆菌常落在身体外）。
 ## 按画面上的杆状身体（胶囊）算，不按碰撞球
 func surface_point_near(p: Vector3) -> Array:
@@ -335,7 +374,7 @@ func surface_point_near(p: Vector3) -> Array:
     normal = normal.normalized()
     # 胶囊在 Visual 里可能被前摇膨胀缩放过，半径按缩放后的算
     var r_world: float = radius * xf.basis.get_scale().x
-    return [on_axis + normal * r_world, normal]
+    return [on_axis + normal * r_world, normal, r_world]
 
 
 ## contact = 接触点（世界坐标），impulse = 冲击方向（刃的运动方向）；不给时按 direction 从正面打。
@@ -357,7 +396,6 @@ func take_hit(strength: float, direction: Vector3, contact: Vector3 = Vector3.IN
     _facing_hold_timer = hit_facing_hold_time
     _held_facing = _current_facing
     health -= lerpf(damage_from_light, damage_from_heavy, strength)
-    _flash_timer = hurt_flash_time
     if health <= 0.0:
         _enter(State.DEAD)
         return
@@ -434,8 +472,7 @@ func _update_visuals() -> void:
             color = color_attack
         State.RECOVER, State.HITSTUN:
             color = color_recover
-    if _flash_timer > 0.0:
-        color = color_hurt
+    # 以前受击时整个身体闪白 0.12 秒；2026-11-28 起"白"只出现在接触点的一闪里（HitWobble.strike）
     _material.set_shader_parameter(&"base_color", color)
     _material.set_shader_parameter(&"rim_strength", rim)
     _material.set_shader_parameter(&"rim_color", rim_color)
