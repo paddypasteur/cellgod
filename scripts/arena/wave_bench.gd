@@ -69,6 +69,10 @@ func _process(delta: float) -> void:
                 _start_wave()
         Phase.FIGHT:
             _run_time += delta
+            # 直接数场上还活着的敌人：球菌群体会中途掉出碎片、碎片又会被吸回去，"死一只减一"的计数对不上
+            _alive = _count_alive()
+            if _alive <= 0:
+                _wave_cleared()
         Phase.WON, Phase.LOST:
             pass
 
@@ -118,11 +122,20 @@ func _spawn_enemy(scene: PackedScene) -> void:
 
 
 func _on_enemy_died(e: Enemy) -> void:
-    _alive -= 1
     # 晚一点再删：玩家这一帧可能还拿着它当目标，Enemy 死时已经退出 target 组，删掉之前有足够时间让引用失效
     get_tree().create_timer(1.0, false).timeout.connect(e.queue_free)
-    if _alive > 0 or _phase != Phase.FIGHT:
-        return
+
+
+func _count_alive() -> int:
+    var n: int = 0
+    for c: Node in enemy_parent.get_children():
+        var e := c as Enemy
+        if e != null and not e.is_queued_for_deletion() and e._state != Enemy.State.DEAD:
+            n += 1
+    return n
+
+
+func _wave_cleared() -> void:
     if _wave >= waves.size():
         _end(true)
     else:

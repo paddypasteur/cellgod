@@ -1,0 +1,20 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://scenes/enemy.tscn" id="1_enemy"]
+[ext_resource type="Script" path="res://scripts/enemy/coccus_fragment.gd" id="2_fragment"]
+
+[sub_resource type="CapsuleMesh" id="Mesh_fragment"]
+radius = 0.3
+height = 0.6
+
+[sub_resource type="SphereShape3D" id="Shape_fragment"]
+radius = 0.35
+
+[node name="CoccusFragment" instance=ExtResource("1_enemy")]
+script = ExtResource("2_fragment")
+
+[node name="CollisionShape3D" parent="." index="0"]
+shape = SubResource("Shape_fragment")
+
+[node name="Mesh" parent="Visual" index="0"]
+mesh = SubResource("Mesh_fragment")

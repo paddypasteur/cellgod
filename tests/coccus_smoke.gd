@@ -1,6 +1,7 @@
 extends SceneTree
 ## 球菌群体（第一步）冒烟测试（无界面）。DESIGN《第三种敌人：球菌群体》：
-##   出生时很重（质量从体型来）；挨打掉球菌、整坨变小 → 质量下降 → 同样一刀把它打得更远；
+##   出生时很重；挨打掉出碎片（真正的小敌人）、本体变小；总数守恒（本体里 + 外面 + 清掉 = N）；
+##   按节奏召集，碎片飞回来并入、本体长回来；清掉的永久减少；
 ##   压扁 → 旋转：玩家在盘面里被扫到（记成 spin），离开盘面（上下）就躲开
 ## 用法：godot --headless --path . -s tests/coccus_smoke.gd
 
@@ -13,6 +14,27 @@ var _stage: int = 0
 var _sources: Array[String] = []
 var _hp_mark: float = 0.0
 var _min_thick: float = 1.0
+var _frags: Array[CoccusFragment] = []
+var _body_before: int = 0
+var _t0: int = 0
+
+
+func _fragments() -> Array[CoccusFragment]:
+    var out: Array[CoccusFragment] = []
+    for n: Node in _scene.get_node("Enemies").get_children():
+        var f := n as CoccusFragment
+        if f != null and not f.is_queued_for_deletion() and f._state != Enemy.State.DEAD:
+            out.append(f)
+    return out
+
+
+func _accounting_ok() -> bool:
+    var a: Dictionary = _c.get_ball_accounting()
+    return a.body + a.outside + a.lost == a.total
+
+
+func _check_once_rammed() -> void:
+    pass
 
 
 func _check(label: String, ok: bool, detail: String = "") -> void:
@@ -50,25 +72,45 @@ func _physics_process(_delta: float) -> bool:
     match _stage:
         0:
             _check("出生时很重（体型大）", _c.get_mass() > 10.0, "质量 %.1f" % _c.get_mass())
-            _check("出生时 18 个球菌", _c._alive_balls == 18)
-            var knock_full: float = _knock_from_light_hit()
+            _check("出生时 10 个球菌都在本体里", _c._alive_balls == 10)
+            _c.regroup_interval = 1.0
+            _c.regroup_warning = 0.3
+            _c._regroup_timer = 1.0
             var mass_full: float = _c.get_mass()
-            var r_full: float = _c._radius
-            # 打掉大半血
-            for i: int in 10:
+            # 打掉 3 个球菌的血
+            for i: int in 3:
                 _c.take_hit(0.0, Vector3.FORWARD)
-            _check("挨打掉球菌", _c._alive_balls < 18, "剩 %d 个" % _c._alive_balls)
-            _check("整坨变小", _c._radius < r_full, "%.2f → %.2f 米" % [r_full, _c._radius])
-            _check("质量跟着下降", _c.get_mass() < mass_full * 0.8, "%.1f → %.1f" % [mass_full, _c.get_mass()])
-            _check("同样一刀，变小后把它打得更远（一行特殊代码都没有，全靠质量系统）", _knock_from_light_hit() > knock_full,
-                "%.2f → %.2f 米/秒" % [knock_full, _knock_from_light_hit()])
-            _c.health = _c.max_health
-            # 刚才那 10 下把它打飞了，速度清零、放回原位再测旋转
-            _c.velocity = Vector3.ZERO
-            _c.global_position = Vector3(0.0, 0.0, -2.6)
-            _c._state = Enemy.State.APPROACH
-            _c._cooldown = 0.0
-            _stage = 1
+                _c.take_hit(0.0, Vector3.FORWARD)
+            _frags = _fragments()
+            _check("挨打掉出碎片（真正的小敌人）", _frags.size() >= 2, "%d 个" % _frags.size())
+            _check("本体变小、质量下降", _c.get_mass() < mass_full, "%.1f → %.1f" % [mass_full, _c.get_mass()])
+            _check("总数守恒：本体里 + 散在外面 + 清掉的 = 10", _accounting_ok(), str(_c.get_ball_accounting()))
+            _check("碎片比本体轻得多（一砍就飞）", _frags.size() > 0 and _frags[0].get_mass() < 0.5,
+                "%.2f" % (_frags[0].get_mass() if _frags.size() > 0 else -1.0))
+            # 清掉一个碎片
+            if _frags.size() > 0:
+                _frags[0].take_hit(1.0, Vector3.FORWARD)
+            _body_before = _c._alive_balls
+            _t0 = _frame
+            _stage = 10
+        10:
+            _p.global_position = Vector3(0.0, 0.0, 20.0)
+            _check_once_rammed()
+            if _frame - _t0 == 2:
+                _check("清掉的碎片算永久减少", _c.get_ball_accounting().lost == 1, str(_c.get_ball_accounting()))
+                _check("清掉之后账仍然对得上", _accounting_ok(), str(_c.get_ball_accounting()))
+            # 等召集：1 秒一次，碎片飞回来
+            if _frame - _t0 == 300:
+                var acc: Dictionary = _c.get_ball_accounting()
+                _check("召集后碎片飞回来并入，本体长回来", _c._alive_balls > _body_before, "本体 %d → %d" % [_body_before, _c._alive_balls])
+                _check("飞回来之后账仍然对得上（数量永不超过 10）", _accounting_ok() and acc.body + acc.outside <= 10, str(acc))
+                _check("被清掉的不会回来（本体最多 9 个）", _c._alive_balls <= 9, "%d" % _c._alive_balls)
+                _c.health = _c.max_health
+                _c.velocity = Vector3.ZERO
+                _c.global_position = Vector3(0.0, 0.0, -2.6)
+                _c._state = Enemy.State.APPROACH
+                _c._cooldown = 0.0
+                _stage = 1
         1:
             # 玩家待在原地（多半在盘面里），等它转一圈
             _p.global_position = Vector3.ZERO

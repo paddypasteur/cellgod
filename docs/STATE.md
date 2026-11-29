@@ -3,7 +3,22 @@
 > **所有者：开发 Claude。** 策划 Claude 只读，也可以直接读仓库代码；有出入时以代码为准。
 > 最后更新：2026-11-28
 
-## 最近一次改动（2026-11-29 第六批：射手改软追踪弹 + 闪避）
+## 最近一次改动（2026-11-29 第七批：球菌改成"威胁来自碎片"，总数守恒）
+
+同一条第 3 项（DESIGN 重写版《第三种敌人：球菌群体》）。
+
+- **本体**（`coccus.gd`）：10 个球菌（总数守恒的 N），每个值 12 血（本体总 120）。**攻击频率很低**：转圈冷却 10–14 秒，移动 2.5 米/秒。
+  每被打掉 12 血，外圈一个球菌**掉出去变成碎片**（真正的小敌人），往外弹开；本体体积按本体里剩几个算 → 质量自动下降。
+  头顶叫"菌团"
+- **碎片**（`coccus_fragment.gd` + `scenes/coccus_fragment.tscn`）：小圆球，快（8 米/秒），近战那套前摇 → **冲撞**（伤害 5），8 血（一刀轻击），质量 0.22（一砍就飞）
+- **召集**：散在外面有碎片时每 **8 秒**一次（固定节奏），到点前 1.5 秒本体一鼓一鼓发亮、头顶显示"召集"；
+  然后所有碎片停手、飞回去，碰到就并入（本体多一个球菌、补回 12 血），飞回去的路上打得到。
+  **被清掉的永久减少**。本体死了碎片没处回，接着打
+- 守恒：本体里 + 散在外面 + 清掉的 = 10（有测试守着）
+- **波次测试台改成直接数场上活着的敌人**（碎片中途冒出来、又会被吸回去）
+- 测试：`coccus_smoke` 改成 14 项（掉碎片、守恒、清掉永久减少、召集长回来、转圈/躲开）
+
+## 上一批改动（2026-11-29 第六批：射手改软追踪弹 + 闪避）
 
 同一条第 2 项。
 
@@ -469,7 +484,7 @@
 - `tests/silhouette_strip.gd` / `.py`：攻击动作逐帧剪影图
 - `tests/shooter_smoke.gd`：射手 17 项
 - `tests/mass_smoke.gd`：质量系统 12 项
-- `tests/coccus_smoke.gd`：球菌群体 9 项
+- `tests/coccus_smoke.gd`：球菌群体 14 项
 - `tests/visual_nan_repro.gd`："打一下就卡没了"的复现 + 看门狗
 - `tests/enemy_spread.gd`：敌人占住球面的统计（6 只全刷在正前方，看能不能散开、转身后会不会聚回来）
 - `tests/wave_bench_smoke.gd`：波次测试台 9 项（刷波、全清赢、倒下输、结束暂停）
@@ -496,7 +511,7 @@ HUD 视野外指示器、鼠标转镜头、ATP、质量系统、玩家死亡流�
 | `scripts/autoload/sfx.gd` | 代码合成的占位音效 |
 | `scripts/fx/impact_config.gd` / `hit_tier.gd` / `hit_fx.gd` | 冲击系统基准 / 打击档位（主强度）/ 命中特效 |
 | `scripts/enemy/shooter.gd` / `scenes/shooter.tscn` / `toxin_shot.gd` / `toxin_pool.gd` | 射手（第二种敌人）/ 它的弹道 / 死后的毒素 |
-| `scripts/enemy/coccus.gd` / `scenes/coccus.tscn` | 球菌群体（第三种敌人，第一步） |
+| `scripts/enemy/coccus.gd` / `scenes/coccus.tscn` / `coccus_fragment.gd` | 球菌群体本体 / 它掉出来的碎片 |
 | `scripts/fx/mass.gd` | 质量系统（体积 → 质量、击退后坐的质量系数） |
 | `scripts/arena/wave_bench.gd` / `scripts/ui/wave_bench_hud.gd` | 波次测试台（默认开）/ 它的屏幕显示 |
 | `scripts/autoload/music.gd` / `audio/` | 背景音乐（占位，策划合成） |

@@ -8,19 +8,32 @@ extends Enemy
 ## - 压扁本身就是预兆：巨大的全身姿态变化，隔着半个球面都看得见
 ## - 360° 让水平方向无处可逃，**唯一的出路是离开那个平面（上下）**
 ## - 旋转平面朝玩家转，但转得慢（转向惯性来自质量系统：它很大，转不动）——压扁 + 调角度就是玩家跑的时间
-## 质量系统的展示柜：随血量可见地掉球菌、整坨变小 → 体积变小 → 质量下降 →
-##   被打得更远、撞人更轻、转得更灵活、直线更慢，全部由质量系统按公式自动得出，这里没有一行特殊代码
-## 只做第一步：**不分裂、不重聚**
+## 2026-11-29 第一版试玩后重写（DESIGN："威胁来自碎片，不是本体"）：
+## 开发者："打起来很弱，攻击速度太慢，我可以疯狂地给他贪刀……越打越小那没啥威胁。"
+## **本体攻击频率很低，本身不是威胁；威胁来自掉出来的碎片（CoccusFragment）。**
+## **球菌总数守恒**：一共 N 个，打它只是把球菌从"本体里"挪到"散在外面"——
+##   在本体里：慢、很少攻击、质量大；散在外面：快、撞击、单个很弱；
+##   按固定节奏召集，散在外面的飞回来并入——**除非先被清掉，清掉的永久减少**。
+## 所以数量永不失控（上限 N），而且出现一个真决定：先清碎片，还是推本体、让它重新长回来？
+## 本体的体积按本体里剩几个球菌算 → 质量系统自动跟着走
 
 @export_group("球菌 · 身体")
-## 满血时整坨的半径（米）和最小半径（掉到只剩最后几个球菌时）
+## 满血时整坨的半径（米）和最小半径（本体里只剩最后一两个球菌时）
 @export var full_radius: float = 1.4
-@export var min_radius: float = 0.7
-## 一共多少个球菌；每个球菌的半径（相对整坨半径）
-@export var ball_count: int = 18
-@export_range(0.1, 0.6) var ball_radius_ratio: float = 0.3
-## 血量
-@export var coccus_health: float = 120.0
+@export var min_radius: float = 0.5
+## 一共多少个球菌（总数守恒的 N）；每个球菌的半径（相对整坨半径）
+@export var ball_count: int = 10
+@export_range(0.1, 0.6) var ball_radius_ratio: float = 0.34
+## 每个球菌值多少血：本体每被打掉这么多，就有一个球菌掉出去变成碎片。本体总血量 = 本体里的球菌数 × 这个
+@export var hp_per_ball: float = 12.0
+## 碎片的场景。为空时运行时加载默认的——不用 preload：碎片脚本里引用了 Coccus 类型，preload 会形成导入时的循环依赖
+@export var fragment_scene: PackedScene
+
+@export_group("球菌 · 召集")
+## 每隔多久（秒）召集一次散在外面的碎片：固定节奏，玩家能预期（开发者："有规律"）
+@export var regroup_interval: float = 8.0
+## 召集前多久（秒）开始预告（本体发亮、头顶显示"召集"）
+@export var regroup_warning: float = 1.5
 ## 颜色：金黄色（金黄色葡萄球菌），和近战的橄榄黄绿、射手的紫红分开
 @export var coccus_color: Color = Color(0.85, 0.68, 0.22)
 
@@ -41,9 +54,9 @@ extends Enemy
 ## 伤害（机械伤害，随质量变）、把玩家甩开的速度
 @export var spin_damage: float = 20.0
 @export var spin_knockback: float = 8.0
-## 攻击间隔（秒）
-@export var spin_cooldown_min: float = 2.5
-@export var spin_cooldown_max: float = 4.0
+## 攻击间隔（秒）：本体攻击频率很低，它本身不是威胁
+@export var spin_cooldown_min: float = 10.0
+@export var spin_cooldown_max: float = 14.0
 
 var _radius: float = 1.4
 var _balls: Array[MeshInstance3D] = []
@@ -53,10 +66,16 @@ var _alive_balls: int = 0
 var _plane_normal: Vector3 = Vector3.UP
 var _spin_angle: float = 0.0
 var _spin_hit: bool = false
+## 散在外面的碎片（活着的）
+var _fragments: Array[CoccusFragment] = []
+## 被清掉的球菌数（永久减少）
+var _lost: int = 0
+var _regroup_timer: float = 0.0
 
 
 func _ready() -> void:
-    max_health = coccus_health
+    max_health = ball_count * hp_per_ball
+    move_speed = 2.5
     windup_time = flatten_time
     recover_time = unflatten_time
     attack_cooldown_min = spin_cooldown_min
@@ -84,10 +103,18 @@ func _ready() -> void:
     preferred_distance = full_radius * spin_reach_ratio * 0.75
     _design_mass = get_mass()
     _design_radius = Mass.equivalent_radius(get_volume())
+    _regroup_timer = regroup_interval
 
 
 func _state_name() -> String:
-    return ["球菌", "压扁", "旋转", "摊开", "受击", "死亡"][_state]
+    if _state == State.APPROACH and _fragments.size() > 0 and _regroup_timer <= regroup_warning:
+        return "召集"
+    return ["菌团", "压扁", "旋转", "摊开", "受击", "死亡"][_state]
+
+
+## 总数守恒的账：本体里 + 散在外面 + 被清掉 = N（测试用）
+func get_ball_accounting() -> Dictionary:
+    return {"body": _alive_balls, "outside": _fragments.size(), "lost": _lost, "total": ball_count}
 
 
 # ---------------------------------------------------------------- 身体
@@ -141,19 +168,24 @@ func _set_radius(r: float) -> void:
         _balls[i].position = _ball_home[i] * r
 
 
-## 被打之后：血量对应还剩几个球菌，多出来的从外圈掉下去，整坨缩小（体积按剩下的球菌算）
+## 被打之后：血量对应本体里还剩几个球菌，多出来的掉出去变成碎片（真正的小敌人，会撞人）
 func take_hit(strength: float, direction: Vector3, contact: Vector3 = Vector3.INF, impulse: Vector3 = Vector3.ZERO,
         knockback: float = -1.0, wobble: float = -1.0) -> void:
     super.take_hit(strength, direction, contact, impulse, knockback, wobble)
-    var want: int = clampi(ceili(ball_count * maxf(health, 0.0) / maxf(max_health, 0.001)), 0, ball_count)
-    while _alive_balls > maxi(want, 1) and _state != State.DEAD:
-        _drop_ball()
+    var want: int = clampi(ceili(maxf(health, 0.0) / maxf(hp_per_ball, 0.001)), 0, ball_count)
+    while _alive_balls > want:
+        _release_fragment(direction)
+    _update_size()
+
+
+## 本体的大小按本体里剩几个球菌算（体积 ∝ 个数）
+func _update_size() -> void:
     var frac: float = float(_alive_balls) / ball_count
-    _set_radius(lerpf(min_radius, full_radius, pow(frac, 1.0 / 3.0)) if frac < 1.0 else full_radius)
+    _set_radius(maxf(full_radius * pow(frac, 1.0 / 3.0), min_radius) if _alive_balls > 0 else min_radius)
 
 
-func _drop_ball() -> void:
-    # 从外圈（离中心远的）先掉
+## 一个球菌从外圈掉出去：藏起本体里那个球，在它的位置生成一个碎片，往外弹开
+func _release_fragment(hit_dir: Vector3) -> void:
     var best: int = -1
     var best_d: float = -1.0
     for i: int in _balls.size():
@@ -165,24 +197,61 @@ func _drop_ball() -> void:
     var ball: MeshInstance3D = _balls[best]
     ball.visible = false
     _alive_balls -= 1
-    # 掉下来的球菌：一个独立的球飘开、变小、消失（第二步才会变成小追兵）
-    var falling := MeshInstance3D.new()
-    falling.mesh = ball.mesh
-    falling.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-    get_parent().add_child(falling)
-    falling.global_transform = ball.global_transform
-    var out: Vector3 = (ball.global_position - global_position).normalized()
-    var tw := falling.create_tween()
-    tw.set_parallel(true)
-    tw.tween_property(falling, "global_position", falling.global_position + out * 1.5, 1.2) \
-        .set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-    tw.tween_property(falling, "scale", Vector3.ONE * 0.01, 1.2).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
-    tw.chain().tween_callback(falling.queue_free)
+    if fragment_scene == null:
+        fragment_scene = load("res://scenes/coccus_fragment.tscn")
+    var frag := fragment_scene.instantiate() as CoccusFragment
+    frag.body = self
+    frag.respawn_delay = 0.0
+    get_parent().add_child(frag)
+    var out: Vector3 = (ball.global_position - global_position)
+    out = out.normalized() if out.length_squared() > 0.0001 else -hit_dir.normalized()
+    frag.global_position = global_position + out * (_radius + 0.4)
+    frag.velocity = (out + hit_dir.normalized() * 0.5).normalized() * frag.burst_speed
+    frag.died.connect(_on_fragment_died.bind(frag))
+    _fragments.append(frag)
+
+
+func _on_fragment_died(frag: CoccusFragment) -> void:
+    # 清掉的永久减少
+    if _fragments.has(frag):
+        _fragments.erase(frag)
+        _lost += 1
+
+
+## 碎片飞回来并入：本体多一个球菌、补回一份血；碎片不算被杀
+func absorb_fragment(frag: CoccusFragment) -> void:
+    if not _fragments.has(frag):
+        return
+    _fragments.erase(frag)
+    for i: int in _balls.size():
+        if not _balls[i].visible:
+            _balls[i].visible = true
+            break
+    _alive_balls += 1
+    health = minf(health + hp_per_ball, max_health)
+    _update_size()
+    frag.remove_from_group(&"target")
+    frag.remove_from_group(&"enemy")
+    frag.queue_free()
+
+
+## 召集的节奏：散在外面有碎片时计时，到点叫它们飞回来；本体死了就不再召集
+func _tick_regroup(delta: float) -> void:
+    _fragments = _fragments.filter(func(f: CoccusFragment) -> bool: return is_instance_valid(f))
+    if _fragments.is_empty():
+        _regroup_timer = regroup_interval
+        return
+    _regroup_timer -= delta
+    if _regroup_timer <= 0.0:
+        for f: CoccusFragment in _fragments:
+            f.start_return()
+        _regroup_timer = regroup_interval
 
 
 # ---------------------------------------------------------------- 行为
 
 func _tick_state(delta: float) -> void:
+    _tick_regroup(delta)
     match _state:
         State.APPROACH:
             _cooldown -= delta
@@ -268,6 +337,14 @@ func _visual_basis(_facing: Vector3, _scale_factor: float) -> Basis:
         b = Basis(_plane_normal, _spin_angle) * b
     var spread: float = lerpf(1.0, flat_spread, flat)
     var thick: float = lerpf(1.0, flat_thickness, flat)
+    # 召集预告：本体一鼓一鼓地发亮（快到点了，碎片要飞回来）
+    if _state == State.APPROACH and _fragments.size() > 0 and _regroup_timer <= regroup_warning:
+        var pulse: float = 0.5 + 0.5 * sin(_anim_time * 12.0)
+        _material.set_shader_parameter(&"rim_strength", look.rim_strength * (2.0 + 3.0 * pulse))
+        _material.set_shader_parameter(&"rim_color", Color(1.0, 0.95, 0.6))
+        var s: float = 1.0 + 0.06 * pulse
+        spread *= s
+        thick *= s
     return b * Basis.from_scale(Vector3(spread, thick, spread))
 
 
