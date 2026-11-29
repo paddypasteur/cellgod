@@ -95,11 +95,15 @@ func _track() -> void:
             _out_dir.path_join("%s_%02d.png" % [_shot_tag, _frame - _hit_frame]))
 
 
+## 命中特效挂在被打中的目标身上（2026-11-29 起），所以整棵树找
 func _fx_count() -> int:
-    var n: int = 0
-    for c: Node in current_scene_root().get_children():
-        if c is HitFx:
-            n += 1
+    return _count_fx(current_scene_root())
+
+
+func _count_fx(node: Node) -> int:
+    var n: int = 1 if node is HitFx else 0
+    for c: Node in node.get_children():
+        n += _count_fx(c)
     return n
 
 

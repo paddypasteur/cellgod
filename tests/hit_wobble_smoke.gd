@@ -163,6 +163,11 @@ func _process(delta: float) -> bool:
         _after_time += delta
         _max_after = maxf(_max_after, _bend_now())
         if _after_frames == 1:
+            var on_enemy: bool = false
+            for c: Node in _enemy.get_children():
+                if c is HitFx:
+                    on_enemy = true
+            _check("集成：溅射挂在被打中的敌人身上（敌人被击退时跟着走）", on_enemy)
             # 定格一结束就把玩家挪到侧面：敌人在愣住期间不该转过来看
             _held = _enemy._current_facing
             _p.global_position = _enemy.global_position + Vector3(4.0, 0.0, 0.0)

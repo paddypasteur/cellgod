@@ -267,6 +267,16 @@ enum PodState { IDLE, WINDUP, EXTENDING, SWEEPING, HOLDING, RETRACTING }
 ## 刃长度的弹簧
 @export var blade_length_stiffness: float = 380.0
 @export var blade_length_damping: float = 16.0
+## 弹性放在出刀和收刀，利落留在判定段（2026-11-29 开发者："现在刀的攻击方式还是有点太利落了，
+## 没有那种流体刃的变化。加一点韧性跟弹性，尤其是出刀跟收刀"）。判定段（挥扫）完全不动。
+## 出刀（前摇）的弹性：0 = 身体往后聚时稳稳当当，1 = 晃得明显；出手那一下整团往前一冲再弹回
+@export_range(0.0, 1.0) var windup_elasticity: float = 0.6
+## 出手那一下整团往前冲的力度
+@export var launch_kick: float = 2.5
+## 收刀（后摇）的弹性：0 = 挥到头稳稳停住，1 = 带着惯性冲过头再被拉回、回弹两下，收回时也有弹性
+@export_range(0.0, 1.0) var recovery_elasticity: float = 0.6
+## 收刀时刃方向被拉回的刚度（越大回得越快）
+@export var recovery_stiffness: float = 260.0
 ## 挥扫的速度曲线：角度 = 进度 ^ 这个数。1 = 匀速；大于 1 = 起手慢、越挥越快。
 ## 那一下"唰"是加速度给的。判定和画面都按这条曲线走
 @export var swing_ease_power: float = 2.0
@@ -908,7 +918,17 @@ func _update_cell_motion(delta: float) -> void:
         PodState.EXTENDING, PodState.SWEEPING, PodState.HOLDING, PodState.RETRACTING:
             attacking = true
             len_goal = _pod_length
-    if attacking:
+    var recovering: bool = _pod_state == PodState.HOLDING or _pod_state == PodState.RETRACTING
+    if attacking and recovering and recovery_elasticity > 0.0:
+        # 收刀：不再判定，画面可以离开判定——带着挥扫的速度冲过头，被弹簧拉回终点，回弹几下
+        var zeta: float = lerpf(1.0, 0.2, recovery_elasticity)
+        var acc: float = (_swing_end - _blade_angle) * recovery_stiffness                 - _blade_angle_vel * 2.0 * zeta * sqrt(recovery_stiffness)
+        _blade_angle_vel += acc * delta
+        _blade_angle += _blade_angle_vel * delta
+        _blade_angle_prev = _blade_angle
+        var follow_r: float = mass_follow_heavy if _attack_is_heavy else mass_follow_light
+        mass_goal = _blade_dir() * follow_r * clampf(_blade_len / maxf(_target_length, 0.001), 0.0, 1.0)
+    elif attacking:
         # 画面上的刃方向就是判定方向（判定也沿这把弯刃取样），一点都不能差
         var ang: float = lerpf(_swing_start, _swing_end, _swing_progress())
         # 判定细分时已经把 _blade_angle 同步过了，速度要和上一帧末比
@@ -922,7 +942,9 @@ func _update_cell_motion(delta: float) -> void:
         _blade_len_vel = (len_goal - _blade_len_prev) / delta
         _blade_len = len_goal
     else:
-        var len_acc: float = (len_goal - _blade_len) * blade_length_stiffness - _blade_len_vel * blade_length_damping
+        # 收回的弹性：阻尼随 recovery_elasticity 变小，缩回去的时候会回弹
+        var len_damp: float = blade_length_damping * lerpf(1.0, 0.45, recovery_elasticity) if recovering else blade_length_damping
+        var len_acc: float = (len_goal - _blade_len) * blade_length_stiffness - _blade_len_vel * len_damp
         _blade_len_vel += len_acc * delta
         _blade_len = maxf(_blade_len + _blade_len_vel * delta, 0.0)
     if _blade_len <= 0.0 and _blade_len_vel < 0.0:
@@ -930,7 +952,9 @@ func _update_cell_motion(delta: float) -> void:
         _mass_vel += _blade_dir() * _blade_len_vel * 0.15
         _blade_len_vel = 0.0
     _blade_len_prev = _blade_len
-    var m_acc: Vector3 = (mass_goal - _mass) * mass_stiffness - _mass_vel * mass_damping
+    # 出刀的弹性：前摇时整团质量的阻尼变小，往后聚的时候会晃
+    var m_damp: float = mass_damping * lerpf(1.0, 0.35, windup_elasticity) if _pod_state == PodState.WINDUP else mass_damping
+    var m_acc: Vector3 = (mass_goal - _mass) * mass_stiffness - _mass_vel * m_damp
     _mass_vel += m_acc * delta
     _mass += _mass_vel * delta
 
@@ -1063,6 +1087,8 @@ func _reset_blade_for_swing() -> void:
     _blade_axis = _swing_axis
     _blade_angle = _swing_start
     _blade_angle_prev = _swing_start
+    # 出手那一下：整团质量往出手方向一冲（前摇时它在往后聚），再被弹簧拉回——出刀的弹性
+    _mass_vel += _attack_dir * launch_kick * windup_elasticity
     _blade_seed = randf() * 100.0
     _blade_angle_vel = 0.0
 
@@ -1359,8 +1385,8 @@ func _spawn_hit_fx(target: Node3D, tier: HitTier) -> void:
     var look_v: Variant = target.get("look")
     if look_v is CellLook:
         color = (look_v as CellLook).membrane_color.lightened(0.35)
-    var parent: Node = get_tree().current_scene if get_tree().current_scene != null else get_parent()
-    HitFx.spawn(parent, point, normal, slash, tier, radius, life, color)
+    # 溅射挂在目标身上：目标被击退飞走，溅射跟着走（以前挂在场景上，留在敌人刚才待过的地方）
+    HitFx.spawn(target, point, normal, slash, tier, radius, life, color)
 
 
 ## 命中特效最多活多久：轻击最短出刀间隔（连段中：后摇 + 缩短的前摇 + 挥扫）的 90%

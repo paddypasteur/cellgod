@@ -5,6 +5,10 @@ extends Node3D
 ##   1 一闪（1–4 帧，接触点一片白）——画在目标自己的膜上，见 HitWobble.strike / 膜着色器
 ##   2 斩痕（横过接触点的一道痕）——同上，画在膜上，所以永远在目标轮廓之内
 ##   3 溅射（本脚本）：沿锥轴的**拉长条**，边走边淡；外加少量碎屑
+## 2026-11-29：**溅射挂在被击中的目标身上、跟着它走**。以前用世界坐标，敌人被击退飞出两个身位，
+## 溅射留在原地——开发者看到的"旁边空地上一坨"就是敌人刚才待过的地方。
+## 按开发者的示意图（docs/img/hit_fx_sketch_2026-11-29.jpg）：主体是几条贴着接触点、顺着切口的细长划痕，
+## 短条只有十来个，全部贴着接触点，散开一点点就没
 ## 硬规矩：
 ##   - 溅射不是白的（"白"只在一闪里）：颜色取目标自己的膜色提亮
 ##   - 飞得最远也不超过目标半径：初速按目标半径钳制（飞行距离 ≈ 初速 ÷ 黏滞）
@@ -30,7 +34,8 @@ var _stretch: float = 3.0
 var _thickness: float = 0.03
 
 
-## at：表面接触点；normal：那里的外法线；slash_dir：刀在命中点的运动方向（溅射锥逆着它张开）；
+## parent：被击中的目标（溅射挂在它身上跟着走）；at：表面接触点；normal：那里的外法线；
+## slash_dir：刀在命中点的运动方向（溅射锥逆着它张开、划痕顺着它画）；
 ## target_radius：目标半径（钳制飞行距离）；max_life：总寿命上限（秒）；color：溅射颜色（目标的膜色提亮）
 static func spawn(parent: Node, at: Vector3, normal: Vector3, slash_dir: Vector3, tier: HitTier,
         target_radius: float, max_life: float, color: Color) -> void:
@@ -39,6 +44,8 @@ static func spawn(parent: Node, at: Vector3, normal: Vector3, slash_dir: Vector3
     var fx := HitFx.new()
     parent.add_child(fx)
     fx.global_position = at
+    # 目标会转（敌人的身体节点不转，但以后的目标不一定）：只跟位置，不跟朝向
+    fx.top_level = false
     fx._build(normal.normalized(), slash_dir.normalized(), tier, target_radius, max_life, color)
 
 
@@ -55,13 +62,19 @@ func _build(normal: Vector3, slash_dir: Vector3, tier: HitTier, target_radius: f
     _max_life = minf(max_life, cfg.splash_time + cfg.debris_time)
     _color = color
     _stretch = cfg.streak_stretch
-    _thickness = tier.get_particle_size() * 0.2
+    _thickness = tier.get_particle_size() * 0.15
     var count: int = tier.get_particle_count()
     if count <= 0 or _max_life <= 0.0:
         queue_free()
         return
     var axis: Vector3 = cone_axis(normal, slash_dir, cfg.splash_toward_incoming)
-    # 飞得最远（初速 ÷ 黏滞）不超过目标半径 × 比例；冲击系统给的初速再大也被钳住
+    # 划痕方向：刀的运动方向去掉法线分量，贴着表面
+    var along: Vector3 = slash_dir - normal * slash_dir.dot(normal)
+    if along.length_squared() < 0.0001:
+        along = normal.cross(Vector3.UP)
+    along = along.normalized()
+    var across: Vector3 = normal.cross(along).normalized()
+    # 飞得最远（初速 ÷ 黏滞）不超过目标半径 × 比例
     var speed: float = minf(tier.get_particle_speed(), target_radius * cfg.splash_reach_ratio * DRAG)
     var base_len: float = tier.get_particle_size()
     var box := BoxMesh.new()
@@ -71,38 +84,43 @@ func _build(normal: Vector3, slash_dir: Vector3, tier: HitTier, target_radius: f
     m.vertex_color_use_as_albedo = true
     m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
     box.material = m
-    var debris_count: int = maxi(1, roundi(count * cfg.debris_ratio))
+    var scratches: int = cfg.scratch_count
     _mm = MultiMesh.new()
     _mm.transform_format = MultiMesh.TRANSFORM_3D
     _mm.use_colors = true
     _mm.mesh = box
-    _mm.instance_count = count + debris_count
+    _mm.instance_count = count + scratches
     var mmi := MultiMeshInstance3D.new()
     mmi.multimesh = _mm
     mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
     add_child(mmi)
-    mmi.top_level = true
     var side_a: Vector3 = axis.cross(Vector3.UP)
     if side_a.length_squared() < 0.01:
         side_a = axis.cross(Vector3.RIGHT)
     side_a = side_a.normalized()
     var side_b: Vector3 = axis.cross(side_a).normalized()
     var half: float = deg_to_rad(cfg.splash_cone_deg * 0.5)
-    for i: int in count + debris_count:
-        var is_debris: bool = i >= count
-        # 主溅射：空心锥；碎屑：锥内随便哪儿，更慢更短
-        var spread: float = lerpf(half * cfg.splash_hollow, half, randf()) if not is_debris else half * randf()
+    for i: int in count + scratches:
+        if i >= count:
+            # 划痕：几条细长线，顺着切口、横过接触点，长度按目标半径，彼此错开一点；几乎不动
+            var k: int = i - count
+            var offset: Vector3 = across * (k - (scratches - 1) * 0.5) * target_radius * 0.12 + along * randf_range(-0.1, 0.1) * target_radius
+            _pos.append(offset + normal * 0.02)
+            _vel.append(along * target_radius * 1.5)
+            _v0.append(target_radius * 1.5)
+            _len.append(target_radius * cfg.scratch_length_ratio * randf_range(0.8, 1.2))
+            _debris.append(2)
+            continue
+        # 短条：空心锥里散开一点点
+        var spread: float = lerpf(half * cfg.splash_hollow, half, randf())
         var around: float = randf() * TAU
         var dir: Vector3 = (axis * cos(spread) + (side_a * cos(around) + side_b * sin(around)) * sin(spread)).normalized()
-        # 速度 ±30%（再钳一次，随机出来的最大值也不能飞出半径），长度 ±20%
         var v: float = minf(speed * randf_range(0.7, 1.3), target_radius * cfg.splash_reach_ratio * DRAG)
-        if is_debris:
-            v *= 0.4
-        _pos.append(global_position)
+        _pos.append(Vector3.ZERO)
         _vel.append(dir * v)
         _v0.append(maxf(v, 0.001))
-        _len.append(base_len * randf_range(0.8, 1.2) * (0.4 if is_debris else 1.0))
-        _debris.append(1 if is_debris else 0)
+        _len.append(base_len * randf_range(0.8, 1.2))
+        _debris.append(0)
     _write()
     # 计时器跟着游戏时间走：命中定格冻结时不会提前删
     get_tree().create_timer(_max_life + 0.05, false).timeout.connect(queue_free)
@@ -133,11 +151,12 @@ func _write() -> void:
         var ratio: float = v.length() / _v0[i]
         var a: float = alpha_of(i)
         # 拉长条：顺着速度方向，越快越长（速度感）；碎屑不拉长
-        var length: float = _len[i] * (1.0 + (0.0 if _debris[i] == 1 else _stretch * ratio))
+        var length: float = _len[i] if _debris[i] == 2 else _len[i] * (1.0 + _stretch * ratio)
         var basis := Basis.IDENTITY
         if v.length_squared() > 0.000001:
             basis = _basis_y_to(v)
         basis = basis * Basis.from_scale(Vector3(_thickness, length, _thickness))
+        # 溅射挂在目标身上：位置是相对接触点的局部坐标，目标飞到哪就跟到哪
         _mm.set_instance_transform(i, Transform3D(basis, _pos[i]))
         _mm.set_instance_color(i, Color(_color, 0.95 * a))
 

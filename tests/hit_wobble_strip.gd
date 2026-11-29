@@ -49,7 +49,7 @@ func _physics_process(_delta: float) -> bool:
         # 命中粒子：刀从 +X 一侧扫过来（运动方向 -X），从接触点溅起，开口朝刀来的 +X 一侧
         var hit: Array = _enemy.surface_point_near(Vector3(1.0, 0.0, 0.0))
         _enemy.show_hit_mark(hit[0], hit[1], Vector3.LEFT, 0.33)
-        HitFx.spawn(_vp, hit[0], hit[1], Vector3.LEFT, heavy, hit[2], 0.33, _enemy.look.membrane_color.lightened(0.35))
+        HitFx.spawn(_enemy, hit[0], hit[1], Vector3.LEFT, heavy, hit[2], 0.33, _enemy.look.membrane_color.lightened(0.35))
     var k: int = _frame - _hit_frame
     if k >= -STEP and k % STEP == 0 and k / STEP < FRAMES:
         var idx: int = k / STEP + 1
