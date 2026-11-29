@@ -581,6 +581,7 @@ func _physics_process(delta: float) -> void:
     _update_movement(delta)
     _update_cell_motion(delta)
     _update_visuals()
+    _watchdog()
 
 
 # ---------------------------------------------------------------- 朝向
@@ -911,6 +912,12 @@ func _end_combo() -> void:
 ##   过冲：判定停了，刃的方向弹簧还带着速度 → 冲过头再被拽回来
 ##   沉：刃收回后质量弹簧和胞质流动还在晃，慢慢散掉
 func _update_cell_motion(delta: float) -> void:
+    # 命中定格时时间流速为 0，物理帧照跑但 delta = 0。下面有"变化量 ÷ delta"，0 ÷ 0 = NaN，
+    # NaN 一旦带进收刀的弹簧，刀方向、身体形变、核的位置全变 NaN，膜着色器整个画不出来、核停在原地——
+    # 2026-11-29 开发者报的"打一下就卡没了，只剩朝向标在动"就是这个（tests/visual_nan_repro.gd 复现过）。
+    # 定格时画面本来就该纹丝不动，直接跳过
+    if delta <= 0.0:
+        return
     var mass_goal: Vector3 = Vector3.ZERO
     var len_goal: float = 0.0
     var attacking: bool = false
@@ -1079,6 +1086,46 @@ func _update_blade_face() -> void:
 ## 刀身的弯（弧度，末端处）：顺着挥击的弧往后弯
 func _blade_curve_now() -> float:
     return -signf(_swing_end - _swing_start) * blade_curve
+
+
+## 看门狗（2026-11-29 策划要求）：刀和身体的画面状态出现非有限数、或者身体 / 核离开了玩家，
+## 就把当时的完整状态写进试玩记录和控制台，再强制复位——下次再犯就是一条可查的记录，而且这一局不会报废
+func _watchdog() -> void:
+    var bad: PackedStringArray = []
+    for pair: Array in [["blade_angle", _blade_angle], ["blade_angle_vel", _blade_angle_vel], ["blade_len", _blade_len],
+            ["blade_len_vel", _blade_len_vel], ["flow_advect", _flow_advect]]:
+        if not is_finite(float(pair[1])):
+            bad.append(str(pair[0]))
+    if not _mass.is_finite() or not _mass_vel.is_finite():
+        bad.append("mass")
+    if _core != null and not _core.position.is_finite():
+        bad.append("core_pos")
+    if _body_mesh.global_position.distance_to(global_position) > 0.5:
+        bad.append("body_detached")
+    if bad.is_empty():
+        return
+    var info: String = "%s|state=%s|len=%s|angle=%s|vel=%s|mass=%s|core=%s|body_top=%s|body_dist=%.2f|hitstop=%s" % [
+        ",".join(bad), PodState.keys()[_pod_state], _blade_len, _blade_angle, _blade_angle_vel, _mass,
+        _core.position if _core != null else "-", _body_mesh.top_level,
+        _body_mesh.global_position.distance_to(global_position), Engine.time_scale]
+    push_warning("[看门狗] 玩家画面状态异常，已复位：" + info)
+    var logger: Node = get_tree().get_first_node_in_group(&"playtest_logger")
+    if logger != null:
+        logger.call(&"log_event", "watchdog", info.replace(",", ";"))
+    # 复位：刀收回、形变清零、身体和核回到原位
+    _blade_angle = _swing_end
+    _blade_angle_prev = _swing_end
+    _blade_angle_vel = 0.0
+    _blade_len = 0.0
+    _blade_len_prev = 0.0
+    _blade_len_vel = 0.0
+    _mass = Vector3.ZERO
+    _mass_vel = Vector3.ZERO
+    _flow_advect = 0.0
+    if _core != null:
+        _core.position = _core_base
+    _body_mesh.top_level = false
+    _body_mesh.position = Vector3.ZERO
 
 
 ## 画面上的刃当前指向（和判定一致）
