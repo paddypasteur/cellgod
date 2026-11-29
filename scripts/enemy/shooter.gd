@@ -47,8 +47,8 @@ extends Enemy
 @export var shot_radius: float = 0.3
 
 @export_group("射手 · 死亡残留")
-## 毒素的半径（米）、持续时间（秒）、每秒伤害。先给保守值
-@export var pool_radius: float = 2.2
+## 毒素的半径（米）、持续时间（秒）、每秒伤害。2026-11-29 开发者："属实没什么危险"（2.2 → 3.5）
+@export var pool_radius: float = 3.5
 @export var pool_duration: float = 6.0
 @export var pool_dps: float = 6.0
 
@@ -60,6 +60,8 @@ extends Enemy
 
 const SHOOTER_LABELS: PackedStringArray = ["射手", "蓄力", "发射", "僵住", "受击", "死亡"]
 
+## 这一次死亡已经留过毒池了（一次死亡只留一个，复活时清掉）
+var _pool_spawned: bool = false
 var _dodge_left: float = 0.0
 var _dodge_cd: float = 0.0
 var _dodge_dir: Vector3 = Vector3.ZERO
@@ -182,10 +184,21 @@ func _fire() -> void:
 
 
 func _on_died() -> void:
+    if _pool_spawned:
+        return
+    _pool_spawned = true
     var pool := ToxinPool.new()
     pool.radius = pool_radius
     pool.duration = pool_duration
     pool.dps = pool_dps
     pool.player = _player
+    # **先**放好位置再加进场景：毒雾的粒子有预热，加进场景的那一刻就开始模拟。
+    # 以前是先加进去再挪位置，预热的那一团粒子留在了场景原点——开发者看到的"在别处同时生成第二块毒圈"就是它
+    var parent := get_parent() as Node3D
+    pool.position = parent.to_local(global_position) if parent != null else global_position
     get_parent().add_child(pool)
-    pool.global_position = global_position
+
+
+func _respawn() -> void:
+    _pool_spawned = false
+    super._respawn()

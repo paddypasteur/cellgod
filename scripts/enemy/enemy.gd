@@ -19,6 +19,9 @@ signal died
 @export var respawn_delay: float = 3.0
 
 @export_group("被玩家打")
+## 杂兵级（球菌碎片之类）：被打中**不触发命中定格**。定格是给"有分量的命中"的奖励——
+## 两秒清掉五个碎片就是五次画面冻结，不叠加也一样顿（2026-11-29 开发者："击打起来有点卡顿"）
+@export var minor: bool = false
 ## 玩家轻点/蓄满命中时扣多少血
 @export var damage_from_light: float = 8.0
 @export var damage_from_heavy: float = 25.0

@@ -1371,7 +1371,8 @@ func _deal_hit(target: Object, direction: Vector3) -> void:
     # 按路径取 autoload 而不是直接写 HitStop：单脚本语法检查不加载 autoload，
     # 直接引用会让 --check-only 报"找不到标识符"
     var hit_stop: Node = get_node_or_null(^"/root/HitStop")
-    if hit_stop != null:
+    var minor_target: bool = target is Enemy and (target as Enemy).minor
+    if hit_stop != null and not minor_target:
         hit_stop.call(&"trigger", tier.get_hitstop())
 
 

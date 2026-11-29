@@ -17,9 +17,12 @@ var color: Color = Color(0.75, 0.85, 0.25)
 var _age: float = 0.0
 var _tick_timer: float = 0.0
 var _cloud: CPUParticles3D
+## 刚加进场景时所在的位置（测试用：确认不是先在原点出生再挪过去）
+var spawned_at: Vector3 = Vector3.INF
 
 
 func _ready() -> void:
+    spawned_at = global_position
     # 一团飘动的粒子云（2026-11-29 开发者："它怎么是一个圆圈的，看起来太简陋"——以前是一个半透明球）
     _cloud = CPUParticles3D.new()
     var mote := SphereMesh.new()
@@ -38,6 +41,8 @@ func _ready() -> void:
     _cloud.lifetime = 2.0
     _cloud.lifetime_randomness = 0.5
     _cloud.preprocess = 1.0
+    # 粒子跟着毒池走（本地坐标），预热出来的那一团不会落在别处
+    _cloud.local_coords = true
     _cloud.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
     _cloud.emission_sphere_radius = radius * 0.85
     _cloud.direction = Vector3.UP

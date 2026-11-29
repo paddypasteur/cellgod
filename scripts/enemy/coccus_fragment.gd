@@ -13,6 +13,9 @@ extends Enemy
 ## 刚掉出来时被弹开的速度（米/秒）
 @export var burst_speed: float = 8.0
 @export var fragment_color: Color = Color(0.92, 0.75, 0.25)
+## 刚掉出来的这么久（秒）碰不到：以前一出来就被顺手砍掉（2026-11-29 开发者："一出来就被斩，感觉很没用"）。
+## 这段时间半透明，看得出"现在打不着"
+@export var spawn_invuln_time: float = 0.25
 
 ## 所属的本体（召集时飞回它那里）
 var body: Coccus
@@ -35,12 +38,40 @@ func _ready() -> void:
     attack_knockback = 5.0
     color_idle = fragment_color
     body_radius = 0.35
+    # 杂兵：打中不定格
+    minor = true
     if look == null:
         look = CellLook.bacteria_default()
         look.membrane_color = fragment_color
         look.core_color = Color(0.55, 0.38, 0.08)
         look.core_scale = 0.6
     super._ready()
+    # 出生无敌：先不进索敌、碰撞关掉（基类 _ready 会把它加进索敌，所以要在它之后），到点再打开
+    if spawn_invuln_time > 0.0:
+        remove_from_group(&"target")
+        _invulnerable = true
+        _collision.disabled = true
+
+
+var _invulnerable: bool = false
+
+
+func _physics_process(delta: float) -> void:
+    super._physics_process(delta)
+    if _invulnerable:
+        spawn_invuln_time -= delta
+        _collision.disabled = true
+        _material.set_shader_parameter(&"body_alpha", 0.12)
+        if spawn_invuln_time <= 0.0:
+            _invulnerable = false
+            _collision.disabled = false
+            _material.set_shader_parameter(&"body_alpha", look.membrane_alpha)
+            if _state != State.DEAD:
+                add_to_group(&"target")
+
+
+func is_invulnerable() -> bool:
+    return _invulnerable
 
 
 func _state_name() -> String:

@@ -143,6 +143,11 @@ func _physics_process(delta: float) -> bool:
                     if n is ToxinPool:
                         pool = n
                 _check("死后留下毒素", pool != null)
+                var pools: int = _scene.get_node("Enemies").get_children().filter(func(n: Node) -> bool: return n is ToxinPool).size()
+                _check("只留一块毒圈", pools == 1, "%d 块" % pools)
+                if pool != null:
+                    _check("毒圈一出生就在射手死的地方（不会先在原点冒一团）", pool.spawned_at.distance_to(pool.global_position) < 0.01,
+                        "出生在 %s" % pool.spawned_at)
                 if pool == null:
                     _stage = 9
                     return false

@@ -83,6 +83,9 @@ func _physics_process(_delta: float) -> bool:
                 _c.take_hit(0.0, Vector3.FORWARD)
             _frags = _fragments()
             _check("挨打掉出碎片（真正的小敌人）", _frags.size() >= 2, "%d 个" % _frags.size())
+            if _frags.size() > 0:
+                _check("碎片刚出生打不到（不在索敌里）", _frags[0].is_invulnerable() and not _frags[0].is_in_group(&"target"))
+                _check("碎片是杂兵：打中不定格", _frags[0].minor)
             _check("本体变小、质量下降", _c.get_mass() < mass_full, "%.1f → %.1f" % [mass_full, _c.get_mass()])
             _check("总数守恒：本体里 + 散在外面 + 清掉的 = 10", _accounting_ok(), str(_c.get_ball_accounting()))
             _check("碎片比本体轻得多（一砍就飞）", _frags.size() > 0 and _frags[0].get_mass() < 0.5,
@@ -96,6 +99,15 @@ func _physics_process(_delta: float) -> bool:
         10:
             _p.global_position = Vector3(0.0, 0.0, 20.0)
             _check_once_rammed()
+            if _frame - _t0 == 40:
+                var alive: Array[CoccusFragment] = _fragments()
+                if alive.size() > 0:
+                    _check("出生无敌结束后能打到了", not alive[0].is_invulnerable() and alive[0].is_in_group(&"target"))
+                    var hs: Node = root.get_node_or_null(^"HitStop")
+                    _p._attack_is_heavy = false
+                    _p._last_contact = alive[0].global_position
+                    _p._deal_hit(alive[0], Vector3.FORWARD)
+                    _check("砍中碎片不触发命中定格（不卡顿）", hs != null and not hs.call(&"is_active"))
             if _frame - _t0 == 2:
                 _check("清掉的碎片算永久减少", _c.get_ball_accounting().lost == 1, str(_c.get_ball_accounting()))
                 _check("清掉之后账仍然对得上", _accounting_ok(), str(_c.get_ball_accounting()))
