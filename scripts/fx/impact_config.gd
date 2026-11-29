@@ -33,11 +33,12 @@ extends Resource
 @export_group("命中粒子")
 ## 数量、初速（米/秒）、直径（米）、存活（秒，含减速、漂浮、淡出）。2026-11-28 开发者仍说"太小了"，数量和大小上调
 ## 2026-11-29 按开发者示意图：短条只有十来个
-@export var particle_count_base: float = 10.0
+## 2026-11-29 晚开发者："不错，但再稍微大一点、明显一点"（10 → 14，0.2 → 0.3）
+@export var particle_count_base: float = 14.0
 @export var particle_count_exp: float = 0.5
 @export var particle_speed_base: float = 7.0
 @export var particle_speed_exp: float = 0.5
-@export var particle_size_base: float = 0.2
+@export var particle_size_base: float = 0.3
 @export var particle_size_exp: float = 0.3
 ## （实际存活还会被 splash_time + debris_time 和"下一刀之前清干净"截短）
 @export var particle_life_base: float = 0.3
@@ -58,7 +59,7 @@ extends Resource
 @export var streak_stretch: float = 3.0
 ## 划痕（命中特效的主体，按开发者示意图）：几条、每条长度（相对目标半径）
 @export var scratch_count: int = 3
-@export var scratch_length_ratio: float = 1.4
+@export var scratch_length_ratio: float = 1.8
 
 static var _default: ImpactConfig = null
 

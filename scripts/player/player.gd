@@ -326,22 +326,15 @@ enum PodState { IDLE, WINDUP, EXTENDING, SWEEPING, HOLDING, RETRACTING }
 @export var flow_advect_speed: float = 5.0
 ## 核跟着整团质量走的程度（重心移动）
 @export var core_follow: float = 0.6
-## 拖尾（2026-11-28 开发者："应该是在它后面形成一种类似于拖尾的效果"）：
-## 不是刀"喷"出粒子，是刀"路过"、粒子留在原地慢慢淡掉，标出刀走过的路。从刃后面那条薄边上生成
+## 挥刀拖尾：一条连续的带（2026-11-29 开发者："横扫那个粒子还是不太对……太小了，看起来不显眼，而且很杂乱、很割裂"）。
+## 粒子永远会读成"一堆小东西"，怎么调都是杂乱，所以改成带状网格：每帧记下刀身中段到刀尖这一截的位置，连成一条带，很快淡掉
 @export var trail_enabled: bool = true
-## 2026-11-28 晚 开发者看到"旁边空地上一坨"：挥空时 180 颗挂在半空 0.35 秒。稀疏比密集好读——砍到约 1/5，
-## 只在刀最快的那一段发，丝缕顺着运动方向拉长，读成一道划痕而不是一团云
-## 颗粒（小液滴）和丝缕（细长条）同时存在的上限
-@export var trail_mote_amount: int = 24
-@export var trail_strand_amount: int = 12
-## 留多久（秒）
-@export var trail_lifetime: float = 0.2
-## 只在刀速达到这一刀峰值的这个比例以上时发（起手和收尾不发）
-@export_range(0.0, 1.0) var trail_speed_fraction: float = 0.6
-## 丝缕的长度（米）：越长越像划痕
-@export var trail_strand_length: float = 0.6
-## 生成时自己的初速度上限（米/秒）。要很小：大了就又变成"喷"
-@export var trail_max_speed: float = 0.3
+## 一段带子留多久（秒）
+@export var trail_life: float = 0.16
+## 带子从刀的哪里开始（沿刀长 0..1，到刀尖）
+@export_range(0.0, 0.9) var trail_inner_t: float = 0.35
+## 最亮处的不透明度
+@export_range(0.0, 1.0) var trail_alpha: float = 0.55
 
 @export_group("锁定")
 ## R3 / Q / 鼠标中键 锁定或解锁；十字键 ← → （键盘 Z / C）切换到画面上左边 / 右边相邻的目标。
@@ -382,8 +375,12 @@ var _flow_advect: float = 0.0
 var _flow_dir: Vector3 = Vector3.RIGHT
 var _core: MeshInstance3D = null
 var _core_base: Vector3 = Vector3.ZERO
-var _trail_motes: CPUParticles3D = null
-var _trail_strands: CPUParticles3D = null
+## 拖尾带子：网格 + 历史采样（世界坐标的内边点、外边点、年龄）
+var _trail_mesh: ImmediateMesh = null
+var _trail_node: MeshInstance3D = null
+var _trail_inner: PackedVector3Array = PackedVector3Array()
+var _trail_outer: PackedVector3Array = PackedVector3Array()
+var _trail_age: PackedFloat32Array = PackedFloat32Array()
 ## 膜的动画时间，按游戏时间累加（命中定格时停住）
 var _anim_time: float = 0.0
 var _blade_angle_prev: float = 0.0
@@ -1019,32 +1016,37 @@ func _update_cell_motion(delta: float) -> void:
         var shrink_now: float = body_shrink * clampf(_blade_len / maxf(_target_length, 0.001), 0.0, 1.0)
         _core.scale = Vector3.ONE * (1.0 - shrink_now)
 
-    _update_trail(attacking, speed)
+    _update_trail(attacking, speed, delta)
 
 
-## 拖尾：发射点放在刃后面那条薄边上（随刃的弯曲），粒子几乎没有初速度，留在刃扫过的地方
-func _update_trail(attacking: bool, speed: float) -> void:
-    if _trail_motes == null:
+## 拖尾带子：挥扫时每帧加一节（刀身中段 → 刀尖），所有节一起变老、变透明，老到 trail_life 就扔掉。
+## 命中定格时 delta = 0（这个函数在 _update_cell_motion 里，定格时整体跳过），带子跟着停住
+func _update_trail(attacking: bool, _speed: float, delta: float) -> void:
+    if _trail_mesh == null:
         return
-    # 这一刀的峰值角速度估计：平均角速度 × 速度曲线带来的峰值倍数（进度² 的末端是 2 倍，平滑曲线是 1.5 倍）
-    var mean_speed: float = absf(_swing_end - _swing_start) / maxf(_swing_duration, 0.001)
-    var peak: float = mean_speed * lerpf(swing_ease_power, 1.5, swing_end_soften)
-    var on: bool = trail_enabled and attacking and _pod_state == PodState.SWEEPING and _blade_len > 0.4             and speed > peak * trail_speed_fraction
-    _trail_motes.emitting = on
-    _trail_strands.emitting = on
-    if not on:
+    for i: int in _trail_age.size():
+        _trail_age[i] += delta
+    while _trail_age.size() > 0 and _trail_age[0] >= trail_life:
+        _trail_age.remove_at(0)
+        _trail_inner.remove_at(0)
+        _trail_outer.remove_at(0)
+    if trail_enabled and attacking and _pod_state == PodState.SWEEPING and _blade_len > 0.3:
+        _trail_inner.append(global_position + _blade_point(trail_inner_t, 0.0))
+        _trail_outer.append(global_position + _blade_point(0.97, 0.0))
+        _trail_age.append(0.0)
+    _trail_mesh.clear_surfaces()
+    if _trail_age.size() < 2:
         return
-    var trailing: float = -signf(_blade_angle_vel)
-    var pts := PackedVector3Array()
-    for i: int in 12:
-        pts.append(_blade_point(lerpf(0.25, 0.95, i / 11.0), trailing))
-    var motion: Vector3 = _blade_axis.cross(_blade_dir()).normalized() * signf(_blade_angle_vel)
-    for ps: CPUParticles3D in [_trail_motes, _trail_strands]:
-        ps.global_transform = Transform3D(Basis.IDENTITY, global_position)
-        ps.emission_points = pts
-        # 丝缕要靠一点点速度来朝向（顺着刀走的方向躺下），所以给一个极小的、朝后的速度
-        ps.direction = -motion
-        ps.initial_velocity_max = trail_max_speed
+    _trail_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
+    var col: Color = look.membrane_color.lightened(0.5) if look != null else Color(0.8, 1.0, 1.0)
+    for i: int in _trail_age.size():
+        # 越老越透明；外边（刀尖）亮、内边淡，像刀光
+        var a: float = trail_alpha * (1.0 - _trail_age[i] / trail_life)
+        _trail_mesh.surface_set_color(Color(col, a * 0.25))
+        _trail_mesh.surface_add_vertex(_trail_inner[i])
+        _trail_mesh.surface_set_color(Color(col, a))
+        _trail_mesh.surface_add_vertex(_trail_outer[i])
+    _trail_mesh.surface_end()
 
 
 ## 刃上一点（相对身体中心）：t = 0..1 沿刃长，edge = -1..1 横跨刃宽。和着色器里的刃形用同一套公式，
@@ -1146,59 +1148,21 @@ func _reset_blade_for_swing() -> void:
 
 
 func _create_trail() -> void:
-    _trail_motes = _make_trail_particles("TrailMotes", trail_mote_amount, false)
-    _trail_strands = _make_trail_particles("TrailStrands", trail_strand_amount, true)
-
-
-## 大小、寿命都散开，淡出；颗粒是小圆点，丝缕是顺着刀走的方向躺下的细长条
-func _make_trail_particles(node_name: String, amount: int, strands: bool) -> CPUParticles3D:
-    var ps := CPUParticles3D.new()
-    ps.name = node_name
+    _trail_mesh = ImmediateMesh.new()
+    _trail_node = MeshInstance3D.new()
+    _trail_node.name = "SwingTrail"
+    _trail_node.mesh = _trail_mesh
     var m := StandardMaterial3D.new()
-    m.albedo_color = look.membrane_color.lightened(0.4)
+    m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
     m.vertex_color_use_as_albedo = true
     m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-    m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-    if strands:
-        var strand := CylinderMesh.new()
-        strand.top_radius = 0.006
-        strand.bottom_radius = 0.014
-        strand.height = trail_strand_length
-        strand.radial_segments = 4
-        strand.rings = 1
-        strand.material = m
-        ps.mesh = strand
-        ps.particle_flag_align_y = true
-    else:
-        var mote := SphereMesh.new()
-        mote.radius = 0.035
-        mote.height = 0.07
-        mote.radial_segments = 6
-        mote.rings = 3
-        mote.material = m
-        ps.mesh = mote
-    ps.amount = amount
-    ps.lifetime = trail_lifetime
-    ps.lifetime_randomness = 0.6
-    ps.local_coords = false
-    ps.emitting = false
-    ps.emission_shape = CPUParticles3D.EMISSION_SHAPE_POINTS
-    ps.spread = 20.0
-    ps.initial_velocity_min = 0.0
-    ps.initial_velocity_max = trail_max_speed
-    ps.gravity = Vector3.ZERO
-    ps.damping_min = 0.5
-    ps.damping_max = 2.0
-    ps.scale_amount_min = 0.4
-    ps.scale_amount_max = 1.6
-    var fade := Gradient.new()
-    fade.set_color(0, Color(1.0, 1.0, 1.0, 0.8))
-    fade.set_color(1, Color(1.0, 1.0, 1.0, 0.0))
-    ps.color_ramp = fade
-    ps.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-    add_child(ps)
-    ps.top_level = true
-    return ps
+    m.cull_mode = BaseMaterial3D.CULL_DISABLED
+    _trail_node.material_override = m
+    _trail_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+    add_child(_trail_node)
+    # 带子的顶点用世界坐标，节点本身不跟着玩家走
+    _trail_node.top_level = true
+    _trail_node.global_transform = Transform3D.IDENTITY
 
 
 # ---------------------------------------------------------------- 锁定

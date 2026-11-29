@@ -16,36 +16,57 @@ var color: Color = Color(0.75, 0.85, 0.25)
 
 var _age: float = 0.0
 var _tick_timer: float = 0.0
-var _material: StandardMaterial3D
+var _cloud: CPUParticles3D
 
 
 func _ready() -> void:
-    var mesh := SphereMesh.new()
-    mesh.radius = radius
-    mesh.height = radius * 2.0
-    mesh.radial_segments = 24
-    mesh.rings = 12
-    _material = StandardMaterial3D.new()
-    _material.albedo_color = Color(color, 0.22)
-    _material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-    _material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-    # 从里面看也看得见（玩家站在毒里时）
-    _material.cull_mode = BaseMaterial3D.CULL_DISABLED
-    mesh.material = _material
-    var mi := MeshInstance3D.new()
-    mi.mesh = mesh
-    mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-    add_child(mi)
+    # 一团飘动的粒子云（2026-11-29 开发者："它怎么是一个圆圈的，看起来太简陋"——以前是一个半透明球）
+    _cloud = CPUParticles3D.new()
+    var mote := SphereMesh.new()
+    mote.radius = 0.14
+    mote.height = 0.28
+    mote.radial_segments = 6
+    mote.rings = 3
+    var m := StandardMaterial3D.new()
+    m.albedo_color = color
+    m.vertex_color_use_as_albedo = true
+    m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+    m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+    mote.material = m
+    _cloud.mesh = mote
+    _cloud.amount = 90
+    _cloud.lifetime = 2.0
+    _cloud.lifetime_randomness = 0.5
+    _cloud.preprocess = 1.0
+    _cloud.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+    _cloud.emission_sphere_radius = radius * 0.85
+    _cloud.direction = Vector3.UP
+    _cloud.spread = 180.0
+    _cloud.initial_velocity_min = 0.1
+    _cloud.initial_velocity_max = 0.5
+    _cloud.gravity = Vector3.ZERO
+    _cloud.damping_min = 0.2
+    _cloud.damping_max = 0.6
+    _cloud.scale_amount_min = 0.6
+    _cloud.scale_amount_max = 2.0
+    # 淡入 → 飘着 → 淡出（不是一出现就满亮、到点啪地没了）
+    var ramp := Gradient.new()
+    ramp.offsets = PackedFloat32Array([0.0, 0.3, 0.7, 1.0])
+    ramp.colors = PackedColorArray([Color(1, 1, 1, 0.0), Color(1, 1, 1, 0.45), Color(1, 1, 1, 0.35), Color(1, 1, 1, 0.0)])
+    _cloud.color_ramp = ramp
+    _cloud.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+    add_child(_cloud)
 
 
 func _physics_process(delta: float) -> void:
     _age += delta
-    # 最后一秒淡掉，看得出它快没了
-    var fade: float = clampf(duration - _age, 0.0, 1.0)
-    var pulse: float = 0.18 + 0.06 * sin(_age * 4.0)
-    _material.albedo_color = Color(color, pulse * fade)
-    if _age >= duration:
+    # 最后一段不再冒新的，现有的自然散掉，看得出它快没了；伤害在 duration 到点时停
+    if _age >= duration - _cloud.lifetime * 0.5:
+        _cloud.emitting = false
+    if _age >= duration + _cloud.lifetime:
         queue_free()
+        return
+    if _age >= duration:
         return
     if player == null or not is_instance_valid(player):
         return
