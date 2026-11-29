@@ -541,6 +541,7 @@
 - `tests/mass_smoke.gd`：质量系统 12 项
 - `tests/coccus_smoke.gd`：球菌群体 14 项
 - `tests/practice_smoke.gd`：单练模式 + 选单 7 项
+- `tests/altitude_vs_hurt.py`：跨局统计——每局高度中位数、贴顶占比 vs 受击率（看"贴着球顶比较安全"是不是真的）
 - `tests/visual_nan_repro.gd`："打一下就卡没了"的复现 + 看门狗
 - `tests/enemy_spread.gd`：敌人占住球面的统计（6 只全刷在正前方，看能不能散开、转身后会不会聚回来）
 - `tests/wave_bench_smoke.gd`：波次测试台 9 项（刷波、全清赢、倒下输、结束暂停）
