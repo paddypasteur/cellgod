@@ -1,7 +1,7 @@
 extends SceneTree
 ## 射手冒烟测试（无界面）。DESIGN《第二种敌人：分泌型射手》里写死的几条：
 ##   蓄力 → 发射弹道（有飞行时间，打中算 shot）→ 僵住；蓄力期间不动；
-##   玩家在附近出刀时闪避一次，冷却期间再出刀不闪（可以骗）；软追踪弹会拐但拐不过急弯、飞久了变小；
+##   玩家在附近出刀时闪避一次，冷却期间再出刀不闪（可以骗）；香蕉球：偏角出手、弧线弯回、速度起伏不改路线、过了目标点变小；
 ##   死后留下毒素：只伤玩家（持续掉血、不硬直），不伤其他细菌
 ## 用法：godot --headless --path . -s tests/shooter_smoke.gd
 
@@ -96,7 +96,7 @@ func _physics_process(delta: float) -> bool:
             if _shot_hit_frame < 0 and _frame < _shot_spawn_frame + 300:
                 return false
             var flight: float = (_shot_hit_frame - _shot_spawn_frame) / 60.0
-            _check("弹道有飞行时间（10 米外飞 0.4 秒以上）", flight > 0.4, "%.2f 秒" % flight)
+            _check("弹道有飞行时间（10 米外飞 0.6 秒以上，弧线 + 由慢到快）", flight > 0.6, "%.2f 秒" % flight)
             _check("弹道打中玩家，记成 shot", _sources.has("shot"), str(_sources))
             # 下面测闪避：不让它再开火，玩家站到 4 米处
             _s._cooldown = 999.0
@@ -180,33 +180,47 @@ func _physics_process(delta: float) -> bool:
 var _stunned_seen: bool = false
 
 
-## 软追踪弹：朝侧面的玩家拐弯；后段缩小、伤害跟着降；到寿命消失
+## 香蕉球：出手偏一个大角度；沿弧线弯回出手时瞄的点；速度起伏不改路线；速度不是单调的；过了目标点缩小
+func _fly(shot: ToxinShot, max_steps: int) -> Array:
+    var speeds: Array[float] = []
+    for i: int in max_steps:
+        speeds.append(shot.current_speed())
+        shot._physics_process(1.0 / 60.0)
+        if shot._travelled >= shot._arc_length:
+            break
+    return speeds
+
+
 func _homing_test() -> void:
-    var shot := ToxinShot.new()
-    shot.velocity = Vector3(0.0, 0.0, -14.0)
-    shot.turn_rate = deg_to_rad(70.0)
-    shot.lifetime = 3.5
-    shot.shrink_start = 0.3
-    shot.player = null
-    shot.arena_radius = 999.0
-    _scene.get_node("Enemies").add_child(shot)
-    var target := Vector3(8.0, 0.0, -8.0)
-    for i: int in 30:
-        # 不接玩家，手动朝一个侧面的点拐（复用同一段转向逻辑的效果）
-        var want: Vector3 = (target - shot.global_position).normalized()
-        var cur: Vector3 = shot.velocity.normalized()
-        var axis: Vector3 = cur.cross(want)
-        if axis.length_squared() > 0.000001:
-            shot.velocity = cur.rotated(axis.normalized(), minf(shot.turn_rate / 60.0, cur.angle_to(want))) * shot.velocity.length()
-        shot.global_position += shot.velocity / 60.0
-    var turned: float = rad_to_deg(Vector3(0.0, 0.0, -1.0).angle_to(shot.velocity.normalized()))
-    _check("软追踪：半秒内拐了，但拐不过急弯（≤ 70°/秒 × 0.5 秒）", turned > 20.0 and turned <= 36.0, "拐了 %.0f°" % turned)
-    shot._age = 0.5
-    var early: float = shot.size_ratio()
-    shot._age = 3.0
-    var late: float = shot.size_ratio()
-    _check("飞久了变小（伤害跟着大小降）", early >= 0.99 and late < 0.3, "刚射出 %.2f，3 秒后 %.2f" % [early, late])
-    shot.queue_free()
+    var from := Vector3(0.0, 2.0, -10.0)
+    var target := Vector3(0.0, 2.0, 0.0)
+    var ends: Array[Vector3] = []
+    var all_speeds: Array[float] = []
+    for wobble: float in [0.0, 0.6]:
+        var shot := ToxinShot.new()
+        shot.player = null
+        shot.arena_radius = 999.0
+        shot.speed_wobble = wobble
+        _scene.get_node("Enemies").add_child(shot)
+        shot.launch(from, target, Vector3.RIGHT)
+        if wobble == 0.0:
+            var off: float = rad_to_deg(shot.get_direction().angle_to((target - from).normalized()))
+            _check("出手方向偏开约 40°（不直接朝玩家）", absf(off - 40.0) < 1.0, "%.1f°" % off)
+        var sp: Array = _fly(shot, 600)
+        if wobble > 0.0:
+            all_speeds.assign(sp)
+        ends.append(shot.global_position)
+        shot._travelled = shot._arc_length + shot.fade_distance * 0.5
+        if wobble == 0.0:
+            _check("过了目标点之后缩小（伤害跟着降）", absf(shot.size_ratio() - 0.5) < 0.01, "%.2f" % shot.size_ratio())
+        shot.queue_free()
+    _check("沿弧线弯回出手时瞄的点", ends[0].distance_to(target) < 0.4, "差 %.2f 米" % ends[0].distance_to(target))
+    _check("速度起伏不改路线（方向只随路程转）", ends[0].distance_to(ends[1]) < 0.4, "两发落点差 %.2f 米" % ends[0].distance_to(ends[1]))
+    var dips: int = 0
+    for i: int in range(1, all_speeds.size()):
+        if all_speeds[i] < all_speeds[i - 1] - 0.01:
+            dips += 1
+    _check("速度忽快忽慢（不是一路匀加速）", dips > 3 and all_speeds[-1] > all_speeds[0], "减速 %d 次，%.1f → %.1f 米/秒" % [dips, all_speeds[0], all_speeds[-1]])
 
 
 func _check_once_stun() -> void:
