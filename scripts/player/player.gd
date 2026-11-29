@@ -190,6 +190,9 @@ enum PodState { IDLE, WINDUP, EXTENDING, SWEEPING, HOLDING, RETRACTING }
 @export var tier_boss: HitTier
 ## 冲击系统的基准（各通道的基准值和增长曲线）。为空时用全局默认那份
 @export var impact_config: ImpactConfig
+## 密度（DESIGN《质量系统》）：质量 = 密度 × 体积，主角默认体积 = 质量 1。
+## 击退和后坐按两边的质量分：打重的东西它不怎么动、自己被弹开；打轻的东西它飞出去、自己几乎没感觉
+@export var density: float = 1.0
 ## 命中后坐：命中时玩家被自己的攻击推着往后退（空洞骑士小骑士那种），传达"那东西比我重"。
 ## 大小由档位的主强度决定（ImpactConfig 的后坐那组）；这里只留一个成长用的总系数。
 ## 后坐力总体缩放。**后坐力是会成长的**：序章每砍一下都被推退半步，第一章改造后同样的攻击站得住。
@@ -1335,7 +1338,8 @@ func _deal_hit(target: Object, direction: Vector3) -> void:
         # 击退和形变幅度也来自同一个主强度
         var impulse: Vector3 = _swing_axis.cross(_pod_dir()).normalized() * signf(_swing_end - _swing_start)
         var t: HitTier = _current_tier()
-        target.call(&"take_hit", _attack_strength, direction, _last_contact, impulse, t.get_knockback(), t.get_wobble())
+        var knock: float = t.get_knockback() * Mass.push_factor(get_mass(), _mass_of(target))
+        target.call(&"take_hit", _attack_strength, direction, _last_contact, impulse, knock, t.get_wobble())
     if target is Node:
         hit_landed.emit(target, _attack_strength)
     var first_hit_of_attack: bool = not _attack_hit_any
@@ -1349,7 +1353,8 @@ func _deal_hit(target: Object, direction: Vector3) -> void:
     _spawn_hit_fx(target as Node3D, tier)
     # 后坐力：被自己的攻击推着往后退。一击只推一次，一刀扫中多个时不重复推；弹射途中不推
     if first_hit_of_attack and not _bouncing:
-        var push: float = tier.get_recoil() * recoil_scale
+        # 后坐按质量分：砍在重东西上像砍在墙上，被弹开；砍轻的几乎没感觉
+        var push: float = tier.get_recoil() * recoil_scale * Mass.push_factor(_mass_of(target), get_mass())
         velocity = -_attack_dir * push
         _recoil_timer = recoil_control_time
     # 按路径取 autoload 而不是直接写 HitStop：单脚本语法检查不加载 autoload，
@@ -1772,6 +1777,17 @@ func get_hud_hint() -> String:
     if _dodge_cooldown_timer > 0.0:
         hint += "    闪避冷却中"
     return hint
+
+
+## 质量（主角默认 = 1）。以后体积会变（伸伪足消耗、吞噬回补），现在只看身体半径
+func get_mass() -> float:
+    return density * Mass.sphere_volume(body_radius) / Mass.unit_volume()
+
+
+func _mass_of(target: Object) -> float:
+    if target != null and target.has_method(&"get_mass"):
+        return float(target.call(&"get_mass"))
+    return 1.0
 
 
 ## 持续伤害（射手死后留下的毒素）：只掉血，不硬直、不击退、不定格、不抖镜头，也不受无敌时间影响——

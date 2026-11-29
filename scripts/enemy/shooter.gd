@@ -106,7 +106,7 @@ func _tick_state(delta: float) -> void:
             # 蓄力：站定，不许逃；方向一直跟着玩家，到最后一小段才定住（发射前有一瞬间是固定的，躲得开）
             _move_toward_velocity(Vector3.ZERO, delta)
             if _windup_progress() < windup_track_until:
-                _attack_dir = _dir_to_player()
+                _track_attack_dir(delta)
             if _state_timer <= 0.0:
                 # 发射是一瞬间的事：同一帧射出并进入僵住
                 _enter(State.ATTACK)

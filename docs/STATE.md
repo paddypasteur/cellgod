@@ -3,7 +3,22 @@
 > **所有者：开发 Claude。** 策划 Claude 只读，也可以直接读仓库代码；有出入时以代码为准。
 > 最后更新：2026-11-28
 
-## 最近一次改动（2026-11-29 第二批：第二种敌人——分泌型射手）
+## 最近一次改动（2026-11-29 第三批：质量系统）
+
+按策划 2026-11-29 那条的第 3 项（DESIGN《质量系统：一个数推导所有物理后果》）。
+
+- **质量 = 密度 × 体积**（`scripts/fx/mass.gd`），体积按画面上的身体形状算，主角默认 = 1。实测：**近战 1.82**（杆状身体比主角大）、**射手 0.76**。
+  密度默认 1（`density`，只有"外壳特别致密"之类的例外才改）
+- **击退 / 后坐按质量分**：系数 = 2 × m施力 /(m施力 + m被推)，等质量时 = 1（和冲击系统给的值完全一样）。
+  同一刀轻击：射手被打飞 5.1 米/秒、近战 3.2；自己被弹回：砍近战 3.9、砍射手 2.6。敌人冲撞把玩家撞开的力也按质量分
+- **按出生时的体型归一化**（出生时就是设计值，体积变了才变——给球菌掉球用）：
+  直线速度（越大越快，`speed_size_exp`）、冲撞的机械伤害（`damage_mass_exp`）
+- **转向惯性**：敌人前摇时攻击方向跟着玩家转，但有最大转速（∝ 1/半径⁵，`turn_rate_unit`）；以前是瞬间对准。近战约 2.9 弧度/秒、射手更快
+- **不随质量**：血量（独立的难度旋钮）、化学伤害（射手的弹道和毒素）、攻击时长
+- 削韧留了接口（`get_mass()`），韧性系统以后再做
+- 测试：新增 `tests/mass_smoke.gd`（12 项）
+
+## 上一批改动（2026-11-29 第二批：第二种敌人——分泌型射手）
 
 按策划 2026-11-29《做第二种敌人——分泌型射手》（DESIGN《第二种敌人：分泌型射手》）。
 
@@ -413,6 +428,7 @@
 - `tests/lock_smoke.gd`：锁定的 19 项冒烟测试
 - `tests/silhouette_strip.gd` / `.py`：攻击动作逐帧剪影图
 - `tests/shooter_smoke.gd`：射手 14 项
+- `tests/mass_smoke.gd`：质量系统 12 项
 - `tests/enemy_spread.gd`：敌人占住球面的统计（6 只全刷在正前方，看能不能散开、转身后会不会聚回来）
 - `tests/wave_bench_smoke.gd`：波次测试台 9 项（刷波、全清赢、倒下输、结束暂停）
 - `tests/hit_wobble_smoke.gd`：敌人受击形变的 8 项测试；`tests/hit_wobble_strip.gd`：受击逐帧剪影
@@ -438,6 +454,7 @@ HUD 视野外指示器、鼠标转镜头、ATP、质量系统、玩家死亡流�
 | `scripts/autoload/sfx.gd` | 代码合成的占位音效 |
 | `scripts/fx/impact_config.gd` / `hit_tier.gd` / `hit_fx.gd` | 冲击系统基准 / 打击档位（主强度）/ 命中特效 |
 | `scripts/enemy/shooter.gd` / `scenes/shooter.tscn` / `toxin_shot.gd` / `toxin_pool.gd` | 射手（第二种敌人）/ 它的弹道 / 死后的毒素 |
+| `scripts/fx/mass.gd` | 质量系统（体积 → 质量、击退后坐的质量系数） |
 | `scripts/arena/wave_bench.gd` / `scripts/ui/wave_bench_hud.gd` | 波次测试台（默认开）/ 它的屏幕显示 |
 | `scripts/autoload/music.gd` / `audio/` | 背景音乐（占位，策划合成） |
 | `scripts/fx/hit_wobble.gd` | 受击形变"先脆后晃"（通用，挂在敌人上） |

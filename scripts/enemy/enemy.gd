@@ -31,6 +31,18 @@ signal died
 ## 击退速度的衰减响应
 @export var knockback_damping: float = 5.0
 
+@export_group("质量（DESIGN《质量系统》）")
+## 密度（主角 = 1）。质量 = 密度 × 体积，体积来自画面上的身体形状——所以默认不用填，体型就是质量。
+## 只有"外壳特别致密"之类的例外才改它
+@export var density: float = 1.0
+## 转向速度（弧度/秒，主角那么大的身体时）。转动惯量随半径的五次方涨：越大越转不动
+@export var turn_rate_unit: float = 8.0
+## 直线速度随体型变化的指数：细胞的推力随体积涨、黏滞阻力只随半径涨，所以越大直线越快（"大 ≠ 慢"）。
+## 按出生时的体型归一化：出生时就是设计速度，只有体积变了（比如球菌掉球）才变
+@export var speed_size_exp: float = 1.0
+## 机械伤害（冲撞）随质量变化的指数，同样按出生时归一化。化学伤害（毒素）不随质量
+@export var damage_mass_exp: float = 1.0
+
 @export_group("游走")
 @export var move_speed: float = 5.0
 ## 速度跟随响应。越小越"飘"
@@ -123,6 +135,9 @@ var _material: ShaderMaterial = null
 @onready var _visual: Node3D = $Visual
 @onready var _mesh: MeshInstance3D = $Visual/Mesh
 var _anim_time: float = 0.0
+## 出生时的质量和等效半径：伤害、速度按"现在 / 出生时"缩放，出生时就是设计值
+var _design_mass: float = 1.0
+var _design_radius: float = 0.5
 var _facing_hold_timer: float = 0.0
 var _facing_recovering: bool = false
 var _held_facing: Vector3 = Vector3.FORWARD
@@ -142,6 +157,8 @@ func _ready() -> void:
     _cooldown = randf_range(attack_cooldown_min, attack_cooldown_max)
     hit_wobble = hit_wobble.duplicate() if hit_wobble != null else HitWobble.new()
     _apply_look()
+    _design_mass = get_mass()
+    _design_radius = Mass.equivalent_radius(get_volume())
     _find_player()
 
 
@@ -241,7 +258,7 @@ func _steer_to_post(delta: float, speed_scale: float) -> void:
     var post: Vector3 = _player.global_position + _home_dir * preferred_distance
     var to_post: Vector3 = post - global_position
     var arrive: float = clampf(to_post.length() / 2.0, 0.0, 1.0)
-    var desired: Vector3 = to_post.normalized() * move_speed * arrive * speed_scale
+    var desired: Vector3 = to_post.normalized() * move_speed * _speed_scale() * arrive * speed_scale
     velocity = velocity.lerp(desired, 1.0 - exp(-acceleration * delta))
 
 
@@ -312,13 +329,14 @@ func _tick_state(delta: float) -> void:
         State.WINDUP:
             _steer_to_post(delta, windup_move_scale)
             if _windup_progress() < windup_track_until:
-                _attack_dir = _dir_to_player()
+                _track_attack_dir(delta)
             if _state_timer <= 0.0:
                 _enter(State.ATTACK)
 
         State.ATTACK:
-            velocity = _attack_dir * lunge_speed
-            _lunge_travelled += lunge_speed * delta
+            var lunge: float = lunge_speed * _speed_scale()
+            velocity = _attack_dir * lunge
+            _lunge_travelled += lunge * delta
             if _lunge_travelled >= lunge_distance:
                 _enter(State.RECOVER)
 
@@ -347,7 +365,10 @@ func _check_lunge_hit() -> void:
     if _attack_landed:
         return
     if global_position.distance_to(_player.global_position) <= attack_hit_radius:
-        _attack_landed = _player.take_damage(attack_damage, _attack_dir * attack_knockback)
+        # 冲撞是机械伤害：伤害随质量（按出生时归一化），把玩家撞开的力度按两边的质量分
+        var damage: float = attack_damage * pow(get_mass() / maxf(_design_mass, 0.0001), damage_mass_exp)
+        var push: float = attack_knockback * Mass.push_factor(get_mass(), _player.get_mass())
+        _attack_landed = _player.take_damage(damage, _attack_dir * push)
 
 
 func _apply_arena_bounds() -> void:
@@ -375,6 +396,46 @@ func _process(_delta: float) -> void:
     # 一闪和斩痕按真实时间走：命中定格（时间冻结）那几帧正是它该亮的时候
     if _material != null:
         hit_wobble.update_marks(_material)
+
+
+# ---------------------------------------------------------------- 质量
+
+## 身体体积（立方米）：按画面上的身体形状算。球菌这种会变小的种类覆盖它
+func get_volume() -> float:
+    var body := _mesh.mesh as CapsuleMesh
+    if body == null:
+        return Mass.unit_volume()
+    return Mass.capsule_volume(body.radius, body.height)
+
+
+## 质量（主角 = 1）。削韧系统上线后也从这里取
+func get_mass() -> float:
+    return density * get_volume() / Mass.unit_volume()
+
+
+## 直线速度的体型系数：出生时 = 1
+func _speed_scale() -> float:
+    return pow(Mass.equivalent_radius(get_volume()) / maxf(_design_radius, 0.0001), speed_size_exp)
+
+
+## 转向速度：转动惯量随半径的五次方涨，越大越转不动
+func get_turn_rate() -> float:
+    var r: float = Mass.equivalent_radius(get_volume())
+    return clampf(turn_rate_unit * pow(Mass.UNIT_RADIUS / maxf(r, 0.01), 5.0), 0.3, 30.0)
+
+
+## 前摇时攻击方向跟着玩家转，但有转向惯性（以前是瞬间对准）
+func _track_attack_dir(delta: float) -> void:
+    var want: Vector3 = _dir_to_player()
+    var ang: float = _attack_dir.angle_to(want)
+    if ang < 0.0001:
+        return
+    var step: float = minf(get_turn_rate() * delta, ang)
+    var axis: Vector3 = _attack_dir.cross(want)
+    if axis.length_squared() < 0.000001:
+        _attack_dir = want
+        return
+    _attack_dir = _attack_dir.rotated(axis.normalized(), step).normalized()
 
 
 ## 身体表面上离 p 最近的点和那里的外法线（世界坐标）：[点, 法线, 半径]。
