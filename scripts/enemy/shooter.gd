@@ -3,27 +3,26 @@ extends Enemy
 ## 第二种敌人：分泌型射手（DESIGN《第二种敌人：分泌型射手》，2026-11-29 定案）。
 ## 开发者："可以整一个远程的，通过分泌蛋白来攻击，就是那种射手，血量薄一点，有攻击间隔的。"
 ##
-## 行为循环：退开到偏好距离 → 站定 → 蓄力（看得见 + 3D 定位音）→ 发射弹道 → 僵住
-##            → 玩家还贴着、后退冷却也好了：再退；否则站着继续下一轮
-## 两个可惩罚的窗口：蓄力、僵住——这是游戏里第一个能让重击有用武之地的硬直（重击的数值一个都没动）。
-## 必须守住：
-##   - 蓄力期间不许逃（它的承诺，否则玩家永远追不上）
-##   - 后退有冷却：零重力球面没有墙，会后退的远程敌人能无限后退，把战斗拖成追不上的风筝局
-##   - 平时不追岗位：近战敌人的"岗位"跟着玩家走，玩家冲过来岗位也跟着退，等于一直在逃。
-##     射手只在"离太远"时靠近、只在"后退冷却好了"时后退，其余时间站着
+## 行为循环：靠近到偏好距离 → 站定 → 蓄力（看得见 + 3D 定位音）→ 发射软追踪弹 → 僵住 → 站着继续下一轮
+## 玩家在附近出刀时：**闪避一次**（离散的一下冲开），然后冷却。
+## 2026-11-29 开发者提出用闪避代替持续后退：后退是连续的，玩家读不到"现在能不能追上"；
+## 闪避是一次性、看得见、有冷却的，所以**可以被骗出来**——虚晃一刀骗掉闪避，再趁冷却真打。
+## 可惩罚的窗口：蓄力、僵住、闪避冷却。必须守住：
+##   - 蓄力期间不许闪避（它的承诺）；僵住期间也不闪（那是给重击的窗口）
+##   - 平时不追岗位：近战敌人的"岗位"跟着玩家走，玩家冲过来岗位也跟着退，等于一直在逃。射手只在"离太远"时靠近
 ## 死后留一片只伤玩家的毒素（ToxinPool）
 
 @export_group("射手 · 站位")
 ## 偏好距离（米）和容差：比这个范围远就靠近，在范围内就站着
 @export var shoot_distance: float = 10.0
 @export var distance_tolerance: float = 2.5
-## 玩家贴到多近（米）才考虑后退
-@export var retreat_trigger_distance: float = 5.0
-## 后退的速度（米/秒）和一次退多久（秒）
-@export var retreat_speed: float = 7.0
-@export var retreat_time: float = 0.8
-## 退一次之后要站着多久才能再退（秒）。这段冷却也是一个可惩罚的窗口
-@export var retreat_cooldown: float = 4.0
+## 闪避：玩家在这么近（米）以内开始出刀（含出手前的准备）就闪。重击伸出去约 5 米，所以给到 6
+@export var dodge_trigger_distance: float = 6.0
+## 闪避的速度（米/秒）和持续时间（秒）：短促的一下冲开，偏向侧面（还带一点往后）
+@export var dodge_speed: float = 16.0
+@export var dodge_time: float = 0.25
+## 闪一次之后多久（秒）才能再闪。这段冷却是可惩罚的窗口：骗掉闪避之后的真打就在这里
+@export var dodge_cooldown: float = 4.0
 
 @export_group("射手 · 攻击")
 ## 蓄力（秒）：站着不动、膨胀变色、3D 起手音。蓄力中被打会被打断
@@ -35,8 +34,14 @@ extends Enemy
 @export var fire_cooldown_max: float = 3.5
 ## 超过这个距离（米）不开火
 @export var fire_max_range: float = 18.0
-## 弹道：速度（米/秒，别太快——要能看准躲开）、伤害、把玩家推开的速度、判定半径（米）
-@export var shot_speed: float = 9.0
+## 软追踪弹（2026-11-29 开发者："发射那个子弹太慢了，没什么威胁……直直喷出来太呆了，像豌豆射手"；参考潜影贝的拐弯弹）。
+## 设定上它不是会制导，是杀白细胞素认得你身上的受体（CD11b 等）。
+## 速度（米/秒）、最大转向速度（度/秒：会拐但拐不过急转弯，靠持续机动甩开）、
+## 寿命（秒）、从寿命的多少开始边飞边缩小（伤害随大小一起降，甩久了自然无害）
+@export var shot_speed: float = 14.0
+@export var shot_turn_rate_deg: float = 70.0
+@export var shot_lifetime: float = 3.5
+@export_range(0.0, 1.0) var shot_shrink_start: float = 0.3
 @export var shot_damage: float = 12.0
 @export var shot_knockback: float = 6.0
 @export var shot_radius: float = 0.3
@@ -55,8 +60,9 @@ extends Enemy
 
 const SHOOTER_LABELS: PackedStringArray = ["射手", "蓄力", "发射", "僵住", "受击", "死亡"]
 
-var _retreat_left: float = 0.0
-var _retreat_cd: float = 0.0
+var _dodge_left: float = 0.0
+var _dodge_cd: float = 0.0
+var _dodge_dir: Vector3 = Vector3.ZERO
 
 
 func _ready() -> void:
@@ -76,11 +82,13 @@ func _ready() -> void:
 
 
 func _state_name() -> String:
+    if _dodge_left > 0.0:
+        return "闪避"
     return SHOOTER_LABELS[_state]
 
 
 func _tick_state(delta: float) -> void:
-    _retreat_cd -= delta
+    _dodge_cd -= delta
     match _state:
         State.APPROACH:
             _cooldown -= delta
@@ -88,18 +96,20 @@ func _tick_state(delta: float) -> void:
             _update_home_dir(delta)
             var to_player: Vector3 = _player.global_position - global_position
             var dist: float = to_player.length()
-            if _retreat_left > 0.0:
-                _retreat_left -= delta
-                _move_toward_velocity(-to_player.normalized() * retreat_speed, delta)
-            elif dist < retreat_trigger_distance and _retreat_cd <= 0.0:
-                _retreat_left = retreat_time
-                _retreat_cd = retreat_time + retreat_cooldown
+            if _dodge_left > 0.0:
+                # 闪避：一下冲开，直接给速度（不走加速度），干脆；冲完立刻刹住，不往外滑
+                _dodge_left -= delta
+                velocity = _dodge_dir * dodge_speed
+                if _dodge_left <= 0.0:
+                    velocity *= 0.1
+            elif _dodge_cd <= 0.0 and dist < dodge_trigger_distance and _player_is_attacking():
+                _start_dodge(to_player)
             elif dist > shoot_distance + distance_tolerance:
                 _steer_to_post(delta, 1.0)
             else:
                 # 站着：不跟着玩家的岗位走
                 _move_toward_velocity(Vector3.ZERO, delta)
-            if _cooldown <= 0.0 and _retreat_left <= 0.0 and dist <= fire_max_range:
+            if _cooldown <= 0.0 and _dodge_left <= 0.0 and dist <= fire_max_range:
                 _enter(State.WINDUP)
 
         State.WINDUP:
@@ -122,6 +132,26 @@ func _tick_state(delta: float) -> void:
                 _enter(State.APPROACH)
 
 
+## 玩家开始出刀了没有（含出手前的准备）：骗闪避靠的就是这个
+func _player_is_attacking() -> bool:
+    return _player._pod_state != Player.PodState.IDLE and _player._pod_state != Player.PodState.RETRACTING
+
+
+## 往侧面冲开，带一点往后；侧向随机。冲完要冷却
+func _start_dodge(to_player: Vector3) -> void:
+    var away: Vector3 = -to_player.normalized()
+    var side: Vector3 = away.cross(Vector3.UP)
+    if side.length_squared() < 0.01:
+        side = away.cross(Vector3.RIGHT)
+    side = side.normalized() * (1.0 if randf() < 0.5 else -1.0)
+    _dodge_dir = (side + away * 0.5).normalized()
+    _dodge_left = dodge_time
+    _dodge_cd = dodge_cooldown
+    var sfx: Node = get_node_or_null(^"/root/Sfx")
+    if sfx != null:
+        sfx.call(&"play_at", &"swing", global_position)
+
+
 func _move_toward_velocity(target: Vector3, delta: float) -> void:
     velocity = velocity.lerp(target, 1.0 - exp(-acceleration * 2.0 * delta))
 
@@ -134,6 +164,9 @@ func _after_attack_move() -> void:
 func _fire() -> void:
     var shot := ToxinShot.new()
     shot.velocity = _attack_dir * shot_speed
+    shot.turn_rate = deg_to_rad(shot_turn_rate_deg)
+    shot.lifetime = shot_lifetime
+    shot.shrink_start = shot_shrink_start
     shot.damage = shot_damage
     shot.knockback = shot_knockback
     shot.hit_radius = shot_radius

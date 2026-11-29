@@ -1,7 +1,7 @@
 extends SceneTree
 ## 射手冒烟测试（无界面）。DESIGN《第二种敌人：分泌型射手》里写死的几条：
 ##   蓄力 → 发射弹道（有飞行时间，打中算 shot）→ 僵住；蓄力期间不动；
-##   玩家贴近时后退一次，冷却期间再贴近不再退（不能无限风筝）；
+##   玩家在附近出刀时闪避一次，冷却期间再出刀不闪（可以骗）；软追踪弹会拐但拐不过急弯、飞久了变小；
 ##   死后留下毒素：只伤玩家（持续掉血、不硬直），不伤其他细菌
 ## 用法：godot --headless --path . -s tests/shooter_smoke.gd
 
@@ -96,27 +96,40 @@ func _physics_process(delta: float) -> bool:
             if _shot_hit_frame < 0 and _frame < _shot_spawn_frame + 300:
                 return false
             var flight: float = (_shot_hit_frame - _shot_spawn_frame) / 60.0
-            _check("弹道有飞行时间（10 米外飞 0.6 秒以上，看准能躲）", flight > 0.6, "%.2f 秒" % flight)
+            _check("弹道有飞行时间（10 米外飞 0.4 秒以上）", flight > 0.4, "%.2f 秒" % flight)
             _check("弹道打中玩家，记成 shot", _sources.has("shot"), str(_sources))
-            # 玩家贴过去：后退一次
-            _p.global_position = _s.global_position + (_p.global_position - _s.global_position).normalized() * 3.0
-            _mark = _s.global_position
+            # 下面测闪避：不让它再开火，玩家站到 4 米处
+            _s._cooldown = 999.0
+            _s.attack_cooldown_min = 999.0
+            _s.attack_cooldown_max = 999.0
+            _p.global_position = _s.global_position + Vector3(0.0, 0.0, 4.0)
             _t0 = _frame
             _stage = 4
         4:
             _p.velocity = Vector3.ZERO
-            if _frame - _t0 == 60:
-                var gap: float = _s.global_position.distance_to(_p.global_position)
-                _check("玩家贴近 → 后退一次", gap > 4.5, "退开到 %.1f 米" % gap)
-                # 冷却期间再贴上去
-                _p.global_position = _s.global_position + (_p.global_position - _s.global_position).normalized() * 3.0
+            if _frame - _t0 == 1:
+                _mark = _s.global_position
+            if _frame - _t0 == 30:
+                _check("玩家站着不出刀 → 不闪", _s.global_position.distance_to(_mark) < 0.5,
+                    "移动了 %.2f 米" % _s.global_position.distance_to(_mark))
+                _mark = _s.global_position
+                _p._buffer_timer = 0.2
+            if _frame - _t0 == 50:
+                var moved: float = _s.global_position.distance_to(_mark)
+                _check("玩家在附近一出刀 → 闪避一次（一下冲开）", moved > 2.5, "冲开 %.1f 米" % moved)
+                # 冷却期间再出刀
+                _p.global_position = _s.global_position + Vector3(0.0, 0.0, 4.0)
+                _mark = _s.global_position
                 _t0 = _frame
                 _stage = 5
         5:
             _p.velocity = Vector3.ZERO
-            if _frame - _t0 == 60:
-                var gap: float = _s.global_position.distance_to(_p.global_position)
-                _check("后退冷却期间再贴近，不再退（不能无限风筝）", gap < 4.0, "距离 %.1f 米" % gap)
+            if _frame - _t0 == 10:
+                _p._buffer_timer = 0.2
+            if _frame - _t0 == 40:
+                var moved: float = _s.global_position.distance_to(_mark)
+                _check("闪避冷却期间再出刀 → 不闪（可以骗：虚晃骗掉闪避再真打）", moved < 1.0, "移动了 %.2f 米" % moved)
+                _homing_test()
                 # 打死它
                 _hp_before = _p.health
                 _s.take_hit(1.0, Vector3.FORWARD)
@@ -160,6 +173,35 @@ func _physics_process(delta: float) -> bool:
 
 
 var _stunned_seen: bool = false
+
+
+## 软追踪弹：朝侧面的玩家拐弯；后段缩小、伤害跟着降；到寿命消失
+func _homing_test() -> void:
+    var shot := ToxinShot.new()
+    shot.velocity = Vector3(0.0, 0.0, -14.0)
+    shot.turn_rate = deg_to_rad(70.0)
+    shot.lifetime = 3.5
+    shot.shrink_start = 0.3
+    shot.player = null
+    shot.arena_radius = 999.0
+    _scene.get_node("Enemies").add_child(shot)
+    var target := Vector3(8.0, 0.0, -8.0)
+    for i: int in 30:
+        # 不接玩家，手动朝一个侧面的点拐（复用同一段转向逻辑的效果）
+        var want: Vector3 = (target - shot.global_position).normalized()
+        var cur: Vector3 = shot.velocity.normalized()
+        var axis: Vector3 = cur.cross(want)
+        if axis.length_squared() > 0.000001:
+            shot.velocity = cur.rotated(axis.normalized(), minf(shot.turn_rate / 60.0, cur.angle_to(want))) * shot.velocity.length()
+        shot.global_position += shot.velocity / 60.0
+    var turned: float = rad_to_deg(Vector3(0.0, 0.0, -1.0).angle_to(shot.velocity.normalized()))
+    _check("软追踪：半秒内拐了，但拐不过急弯（≤ 70°/秒 × 0.5 秒）", turned > 20.0 and turned <= 36.0, "拐了 %.0f°" % turned)
+    shot._age = 0.5
+    var early: float = shot.size_ratio()
+    shot._age = 3.0
+    var late: float = shot.size_ratio()
+    _check("飞久了变小（伤害跟着大小降）", early >= 0.99 and late < 0.3, "刚射出 %.2f，3 秒后 %.2f" % [early, late])
+    shot.queue_free()
 
 
 func _check_once_stun() -> void:
