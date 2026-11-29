@@ -29,9 +29,9 @@ func _draw() -> void:
     var phase: WaveBench.Phase = bench.get_phase()
     var t: float = bench.get_run_time()
     var clock: String = "%d:%02d" % [int(t) / 60, int(t) % 60]
-    var top: String = "第 %d / %d 波    还剩 %d 只    %s" % [maxi(bench.get_wave(), 1), bench.get_wave_count(), bench.get_alive(), clock]
+    var top: String = "第 %d / %d 波    还剩 %d 只    %s    Esc / Start 选单" % [maxi(bench.get_wave(), 1), bench.get_wave_count(), bench.get_alive(), clock]
     if phase == WaveBench.Phase.BREAK and bench.get_wave() == 0:
-        top = "波次测试台：撑过 %d 波，死了就结束    %s" % [bench.get_wave_count(), clock]
+        top = "波次测试台：撑过 %d 波，死了就结束    %s    Esc / Start 选单（单练某一种敌人）" % [bench.get_wave_count(), clock]
     if phase == WaveBench.Phase.BREAK or phase == WaveBench.Phase.FIGHT:
         _text_center(font, top, 34.0, MID, Color(1, 1, 1, 0.9))
     match phase:

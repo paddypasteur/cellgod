@@ -31,6 +31,8 @@ func _enter_tree() -> void:
     _add_action(&"camera_down", [_joy_axis(JOY_AXIS_RIGHT_Y, 1.0)])
 
     _add_action(&"toggle_debug", [_key(KEY_F1), _joy_button(JOY_BUTTON_BACK)])
+    # 选模式的选单（波次测试台 / 单练）：Esc，手柄 Start
+    _add_action(&"menu", [_key(KEY_ESCAPE), _joy_button(JOY_BUTTON_START)])
     # 能力开关（当前：弹射），给开发者当场对比用
     _add_action(&"toggle_ability", [_key(KEY_F3), _joy_button(JOY_BUTTON_DPAD_DOWN)])
     # F2 / 十字键上 留给以后的 A/B 切换（2026-11-28 刃的"软/硬"A/B 已删）

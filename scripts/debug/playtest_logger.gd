@@ -24,6 +24,8 @@ extends Node
 ##   run_end   一局结束；info = win|lose/到第几波/用时秒数
 ##   toxin     在射手留下的毒素里掉血（每跳一条）；info = 掉了多少
 ##   watchdog  玩家画面状态异常被复位（2026-11-29 加）；info = 哪些量坏了 + 当时的状态
+##   mode      这一局是什么模式（波次测试台 / 单练：哪种敌人 × 几只）
+##   practice_batch  单练刷了一批；info = 敌人种类/每批几只/第几批
 ## hurt 的 info 里还可能有 shot（被射手的弹道打中）
 ## sample 的 info = L 表示当时处于锁定状态；hurt 的 info = locked 表示挨打时处于锁定状态
 ##   input     玩家按下攻击或闪避；info = 动作名（算"命中后到下一次输入的间隔"用）

@@ -8,7 +8,8 @@ extends Node3D
 ## 是否保留那 8 个不动的靶子。默认不保留：它们会和敌人一起参与索敌，
 ## 是"锁定乱跳"的放大因素之一，现在有了真敌人，靶子只剩干扰
 @export var show_dummies: bool = false
-## 波次测试台（2026-11-28 起默认开）：场景里摆的 3 只固定敌人撤掉，由测试台一波一波刷。
+## 波次测试台 / 单练（2026-11-28 起默认开）：场景里摆的 3 只固定敌人撤掉，按 GameMode 选的模式刷敌人
+## （波次测试台一波一波刷；单练只刷一种）。Esc / Start 打开选单换模式。
 ## 关掉 = 回到以前的沙盒（3 只敌人、死了 3 秒复活、玩家死了满血继续），冒烟测试都在沙盒里跑
 @export var wave_mode: bool = true
 
@@ -42,6 +43,19 @@ func _start_wave_bench() -> void:
         e.remove_from_group(&"target")
         e.remove_from_group(&"enemy")
         e.queue_free()
+    add_child(ModeMenu.new())
+    var logger: Node = get_node_or_null(^"PlaytestLogger")
+    if logger != null and logger.has_method(&"log_event"):
+        logger.call_deferred(&"log_event", "mode", GameMode.describe())
+    if GameMode.mode == "practice":
+        var practice := PracticeBench.new()
+        practice.name = "PracticeBench"
+        practice.player = player
+        practice.enemy_parent = enemies
+        practice.arena_center = global_position
+        practice.arena_radius = radius
+        add_child(practice)
+        return
     var bench := WaveBench.new()
     bench.name = "WaveBench"
     bench.player = player

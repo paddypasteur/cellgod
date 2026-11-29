@@ -3,7 +3,19 @@
 > **所有者：开发 Claude。** 策划 Claude 只读，也可以直接读仓库代码；有出入时以代码为准。
 > 最后更新：2026-11-28
 
-## 最近一次改动（2026-11-29 第八批：特效三项）
+## 最近一次改动（2026-11-29 第九批：单练模式 + 选单）
+
+同一条第 5 项。
+
+- **选单**（`scripts/ui/mode_menu.gd`）：**Esc / 手柄 Start** 打开或关上，打开时游戏暂停。
+  手柄十字键上下选、A 确认（键盘方向键 + 回车、鼠标也行）。选项：波次测试台、单练：近战 / 射手 / 球菌、单练每批几只（1–5）、重开当前模式、关掉
+- **单练**（`scripts/arena/practice_bench.gd` + `scripts/ui/practice_hud.gd`）：只刷选定的一种敌人，全打倒后 2 秒自动再刷一批；
+  倒下满血继续、没有结束。顶部显示练的是什么、场上几只、已打倒几只
+- 选了什么记在 `GameMode` 的静态变量里（`scripts/game_mode.gd`），换模式 = 重新加载场景
+- 试玩记录：每局开头记 `mode`（模式）；单练每刷一批记 `practice_batch`
+- 测试：新增 `tests/practice_smoke.gd`（7 项）。截图 `docs/img/practice_menu_2026-11-29.png`
+
+## 上一批改动（2026-11-29 第八批：特效三项）
 
 同一条第 4 项。
 
@@ -494,6 +506,7 @@
 - `tests/shooter_smoke.gd`：射手 17 项
 - `tests/mass_smoke.gd`：质量系统 12 项
 - `tests/coccus_smoke.gd`：球菌群体 14 项
+- `tests/practice_smoke.gd`：单练模式 + 选单 7 项
 - `tests/visual_nan_repro.gd`："打一下就卡没了"的复现 + 看门狗
 - `tests/enemy_spread.gd`：敌人占住球面的统计（6 只全刷在正前方，看能不能散开、转身后会不会聚回来）
 - `tests/wave_bench_smoke.gd`：波次测试台 9 项（刷波、全清赢、倒下输、结束暂停）
@@ -522,6 +535,7 @@ HUD 视野外指示器、鼠标转镜头、ATP、质量系统、玩家死亡流�
 | `scripts/enemy/shooter.gd` / `scenes/shooter.tscn` / `toxin_shot.gd` / `toxin_pool.gd` | 射手（第二种敌人）/ 它的弹道 / 死后的毒素 |
 | `scripts/enemy/coccus.gd` / `scenes/coccus.tscn` / `coccus_fragment.gd` | 球菌群体本体 / 它掉出来的碎片 |
 | `scripts/fx/mass.gd` | 质量系统（体积 → 质量、击退后坐的质量系数） |
+| `scripts/game_mode.gd` / `scripts/ui/mode_menu.gd` / `scripts/arena/practice_bench.gd` | 当前模式 / 选单 / 单练 |
 | `scripts/arena/wave_bench.gd` / `scripts/ui/wave_bench_hud.gd` | 波次测试台（默认开）/ 它的屏幕显示 |
 | `scripts/autoload/music.gd` / `audio/` | 背景音乐（占位，策划合成） |
 | `scripts/fx/hit_wobble.gd` | 受击形变"先脆后晃"（通用，挂在敌人上） |
