@@ -1,0 +1,14 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://scenes/enemy.tscn" id="1_enemy"]
+[ext_resource type="Script" path="res://scripts/enemy/coccus.gd" id="2_coccus"]
+
+[sub_resource type="CapsuleMesh" id="Mesh_coccus"]
+radius = 1.4
+height = 2.8
+
+[node name="Coccus" instance=ExtResource("1_enemy")]
+script = ExtResource("2_coccus")
+
+[node name="Mesh" parent="Visual" index="0"]
+mesh = SubResource("Mesh_coccus")

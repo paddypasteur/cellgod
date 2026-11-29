@@ -356,6 +356,11 @@ func _on_died() -> void:
     pass
 
 
+## 身体的朝向和缩放（每帧）。近战/射手：长轴指向攻击或玩家，前摇时膨胀；球菌覆盖成压扁 + 旋转
+func _visual_basis(facing: Vector3, scale_factor: float) -> Basis:
+    return _basis_facing(facing).scaled(Vector3.ONE * scale_factor)
+
+
 ## 头顶文字里的状态名，别的种类可以换
 func _state_name() -> String:
     return STATE_LABELS[_state]
@@ -559,7 +564,7 @@ func _update_visuals() -> void:
     _material.set_shader_parameter(&"rim_color", rim_color)
     _material.set_shader_parameter(&"rim_pixels", rim_pixels)
     # 杆状身体的长轴指向攻击/玩家方向，冲刺方向一眼可读
-    _visual.basis = _basis_facing(facing).scaled(Vector3.ONE * scale_factor)
+    _visual.basis = _visual_basis(facing, scale_factor)
     var arrow: String = ""
     var rel_y: float = global_position.y - _player.global_position.y
     if rel_y > label_height_threshold:
