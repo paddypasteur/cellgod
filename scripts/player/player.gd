@@ -329,8 +329,16 @@ enum PodState { IDLE, WINDUP, EXTENDING, SWEEPING, HOLDING, RETRACTING }
 ## 挥刀拖尾：一条连续的带（2026-11-29 开发者："横扫那个粒子还是不太对……太小了，看起来不显眼，而且很杂乱、很割裂"）。
 ## 粒子永远会读成"一堆小东西"，怎么调都是杂乱，所以改成带状网格：每帧记下刀身中段到刀尖这一截的位置，连成一条带，很快淡掉
 @export var trail_enabled: bool = true
+## 2026-11-29 第二版："一片一片矩形硬弯成那样，并不能完全覆盖它扫过的区域"——以前每帧只记刀身中段和刀尖两个点、
+## 连成直线（弯刀被拉成直的），而且一帧就扫过约 17°（折角）。现在沿弯刀取一排点保住弧形，两帧之间按刀的角度插值补列
 ## 一段带子留多久（秒）
 @export var trail_life: float = 0.16
+## 沿刀长取几个点（越多越贴合弯刀）
+@export_range(2, 12) var trail_rows: int = 6
+## 两帧之间每隔多少度补一列（越小越平滑）
+@export var trail_step_deg: float = 2.5
+## 后缘（最老那一端）的随机：每一排淡掉的快慢按这一刀的随机种子错开这么多（比例）。刀口那一侧不随机
+@export_range(0.0, 1.0) var trail_tail_jitter: float = 0.35
 ## 带子从刀的哪里开始（沿刀长 0..1，到刀尖）
 @export_range(0.0, 0.9) var trail_inner_t: float = 0.35
 ## 最亮处的不透明度
@@ -375,12 +383,15 @@ var _flow_advect: float = 0.0
 var _flow_dir: Vector3 = Vector3.RIGHT
 var _core: MeshInstance3D = null
 var _core_base: Vector3 = Vector3.ZERO
-## 拖尾带子：网格 + 历史采样（世界坐标的内边点、外边点、年龄）
+## 拖尾扫掠面：网格 + 历史采样（每列 = 沿弯刀的一排世界坐标点，带年龄和所属那一刀的随机种子）
 var _trail_mesh: ImmediateMesh = null
 var _trail_node: MeshInstance3D = null
-var _trail_inner: PackedVector3Array = PackedVector3Array()
-var _trail_outer: PackedVector3Array = PackedVector3Array()
+var _trail_cols: Array[PackedVector3Array] = []
 var _trail_age: PackedFloat32Array = PackedFloat32Array()
+var _trail_seed: PackedFloat32Array = PackedFloat32Array()
+## 上一次采样时刀的角度（两帧之间按它插值补列）；-INF = 这一刀还没采过
+var _trail_last_angle: float = -INF
+var _trail_cur_seed: float = 0.0
 ## 膜的动画时间，按游戏时间累加（命中定格时停住）
 var _anim_time: float = 0.0
 var _blade_angle_prev: float = 0.0
@@ -1019,34 +1030,59 @@ func _update_cell_motion(delta: float) -> void:
     _update_trail(attacking, speed, delta)
 
 
-## 拖尾带子：挥扫时每帧加一节（刀身中段 → 刀尖），所有节一起变老、变透明，老到 trail_life 就扔掉。
-## 命中定格时 delta = 0（这个函数在 _update_cell_motion 里，定格时整体跳过），带子跟着停住
+## 拖尾扫掠面：挥扫时每帧从上次的刀角度到现在的刀角度，每隔 trail_step_deg 补一列（每列沿弯刀取 trail_rows 个点），
+## 相邻列连成面——就是刀真正扫过的区域。所有列一起变老、变透明；老的那一端每排淡得快慢不一（后缘随机）。
+## 命中定格时 delta = 0（这个函数在 _update_cell_motion 里，定格时整体跳过），扫掠面跟着停住
 func _update_trail(attacking: bool, _speed: float, delta: float) -> void:
     if _trail_mesh == null:
         return
     for i: int in _trail_age.size():
         _trail_age[i] += delta
-    while _trail_age.size() > 0 and _trail_age[0] >= trail_life:
+    var max_life: float = trail_life * (1.0 + trail_tail_jitter)
+    while _trail_age.size() > 0 and _trail_age[0] >= max_life:
         _trail_age.remove_at(0)
-        _trail_inner.remove_at(0)
-        _trail_outer.remove_at(0)
+        _trail_cols.remove_at(0)
+        _trail_seed.remove_at(0)
     if trail_enabled and attacking and _pod_state == PodState.SWEEPING and _blade_len > 0.3:
-        _trail_inner.append(global_position + _blade_point(trail_inner_t, 0.0))
-        _trail_outer.append(global_position + _blade_point(0.97, 0.0))
-        _trail_age.append(0.0)
+        var now: float = _blade_angle
+        var from: float = now if _trail_last_angle == -INF else _trail_last_angle
+        var n: int = maxi(1, ceili(absf(now - from) / deg_to_rad(maxf(trail_step_deg, 0.5))))
+        if _trail_last_angle == -INF:
+            n = 1
+        for k: int in range(1, n + 1):
+            var f: float = float(k) / n
+            _blade_angle = lerpf(from, now, f)
+            var col := PackedVector3Array()
+            for r: int in trail_rows:
+                var t: float = lerpf(trail_inner_t, 0.97, float(r) / maxf(trail_rows - 1, 1))
+                col.append(global_position + _blade_point(t, 0.0))
+            _trail_cols.append(col)
+            # 补出来的列按它在这一帧里的先后算年龄
+            _trail_age.append(delta * (1.0 - f))
+            _trail_seed.append(_trail_cur_seed)
+        _blade_angle = now
+        _trail_last_angle = now
     _trail_mesh.clear_surfaces()
-    if _trail_age.size() < 2:
+    if _trail_cols.size() < 2:
         return
-    _trail_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
-    var col: Color = look.membrane_color.lightened(0.5) if look != null else Color(0.8, 1.0, 1.0)
-    for i: int in _trail_age.size():
-        # 越老越透明；外边（刀尖）亮、内边淡，像刀光
-        var a: float = trail_alpha * (1.0 - _trail_age[i] / trail_life)
-        _trail_mesh.surface_set_color(Color(col, a * 0.25))
-        _trail_mesh.surface_add_vertex(_trail_inner[i])
-        _trail_mesh.surface_set_color(Color(col, a))
-        _trail_mesh.surface_add_vertex(_trail_outer[i])
+    var col_c: Color = look.membrane_color.lightened(0.5) if look != null else Color(0.8, 1.0, 1.0)
+    _trail_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+    for c: int in range(_trail_cols.size() - 1):
+        for r: int in range(trail_rows - 1):
+            var quad: Array = [[c, r], [c + 1, r], [c + 1, r + 1], [c, r], [c + 1, r + 1], [c, r + 1]]
+            for v: Array in quad:
+                _trail_mesh.surface_set_color(Color(col_c, _trail_alpha(v[0], v[1])))
+                _trail_mesh.surface_add_vertex(_trail_cols[v[0]][v[1]])
     _trail_mesh.surface_end()
+
+
+## 一个顶点的不透明度：越老越淡；刀尖亮、靠身体淡；每排的寿命按这一刀的种子错开（后缘参差，每刀不同）
+func _trail_alpha(c: int, r: int) -> float:
+    var radial: float = float(r) / maxf(trail_rows - 1, 1)
+    var jitter: float = 0.5 + 0.5 * sin(_trail_seed[c] * 3.7 + r * 2.3) * sin(_trail_seed[c] * 1.3 + r * 0.9)
+    var life: float = trail_life * (1.0 + trail_tail_jitter * (jitter - 0.5) * 2.0)
+    var fade: float = clampf(1.0 - _trail_age[c] / maxf(life, 0.001), 0.0, 1.0)
+    return trail_alpha * fade * lerpf(0.25, 1.0, radial)
 
 
 ## 刃上一点（相对身体中心）：t = 0..1 沿刃长，edge = -1..1 横跨刃宽。和着色器里的刃形用同一套公式，
@@ -1145,6 +1181,8 @@ func _reset_blade_for_swing() -> void:
     _mass_vel += _attack_dir * launch_kick * windup_elasticity
     _blade_seed = randf() * 100.0
     _blade_angle_vel = 0.0
+    _trail_last_angle = -INF
+    _trail_cur_seed = randf() * 100.0
 
 
 func _create_trail() -> void:
