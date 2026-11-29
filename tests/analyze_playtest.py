@@ -169,6 +169,11 @@ def main() -> None:
 
     hurt = events("hurt")
     print(f"受击 {len(hurt)} 次，攻击者起手位置：{dict(Counter(layer(r['rel_y']) for r in hurt))}")
+    # 2026-11-29 起：hurt 的 info 里带 shot = 被射手的弹道打中；toxin = 在射手留下的毒素里掉血
+    shot_hits = sum("shot" in r["info"] for r in hurt)
+    toxin = events("toxin")
+    if shot_hits or toxin:
+        print(f"  其中被射手弹道打中 {shot_hits} 次；在毒素里掉血 {len(toxin)} 跳，共 {sum(float(r['info']) for r in toxin):.0f} 血")
 
     windup = events("windup")
     on = [r for r in windup if r["on_screen"] == "1"]

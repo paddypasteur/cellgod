@@ -155,7 +155,7 @@ func _find_player() -> void:
 
 
 func get_state_label() -> String:
-    return STATE_LABELS[_state]
+    return _state_name()
 
 
 ## 正在前摇或冲刺。玩家索敌时优先选这种：扑过来的那只最该被打
@@ -177,45 +177,17 @@ func _physics_process(delta: float) -> void:
     # 冲刺的最后一帧状态会切到硬直，但这一帧的位移仍属于冲刺，所以在状态机之前记下来
     var was_attacking: bool = _state == State.ATTACK
 
-    match _state:
-        State.APPROACH:
-            _cooldown -= delta
-            _steer_to_post(delta, 1.0)
-            if _cooldown <= 0.0 and _in_engage_range():
-                if _attack_slot_free():
-                    _enter(State.WINDUP)
-                else:
-                    # 名额被占就稍等再试，加随机避免几只同时醒来又挤在一起
-                    _cooldown = randf_range(0.2, 0.6)
-
-        State.WINDUP:
-            _steer_to_post(delta, windup_move_scale)
-            if _windup_progress() < windup_track_until:
-                _attack_dir = _dir_to_player()
-            if _state_timer <= 0.0:
-                _enter(State.ATTACK)
-
-        State.ATTACK:
-            velocity = _attack_dir * lunge_speed
-            _lunge_travelled += lunge_speed * delta
-            if _lunge_travelled >= lunge_distance:
-                _enter(State.RECOVER)
-
-        State.RECOVER, State.HITSTUN:
-            velocity = velocity.lerp(Vector3.ZERO, 1.0 - exp(-knockback_damping * delta))
-            if _state_timer <= 0.0:
-                _enter(State.APPROACH)
-
-        State.DEAD:
-            if respawn_delay > 0.0 and _state_timer <= 0.0:
-                _respawn()
-            return
+    if _state == State.DEAD:
+        if respawn_delay > 0.0 and _state_timer <= 0.0:
+            _respawn()
+        return
+    _tick_state(delta)
 
     move_and_slide()
     _apply_arena_bounds()
     # 判定放在移动之后：冲刺最后一帧才贴上玩家的情况也要算到
     if was_attacking:
-        _check_lunge_hit()
+        _after_attack_move()
     _update_visuals()
 
 
@@ -248,6 +220,7 @@ func _enter(state: State) -> void:
             _collision.set_deferred(&"disabled", true)
             _visual.visible = false
             _label.visible = false
+            _on_died()
             died.emit()
 
 
@@ -323,6 +296,53 @@ func _dir_to_player() -> Vector3:
 
 
 ## 用距离判定而不是物理碰撞：冲刺很快，碰撞回调容易漏，距离判定简单可靠
+## 每种状态这一帧做什么。射手等别的敌人种类覆盖它，换成自己的行为循环；死亡、受击形变、外观都共用
+func _tick_state(delta: float) -> void:
+    match _state:
+        State.APPROACH:
+            _cooldown -= delta
+            _steer_to_post(delta, 1.0)
+            if _cooldown <= 0.0 and _in_engage_range():
+                if _attack_slot_free():
+                    _enter(State.WINDUP)
+                else:
+                    # 名额被占就稍等再试，加随机避免几只同时醒来又挤在一起
+                    _cooldown = randf_range(0.2, 0.6)
+
+        State.WINDUP:
+            _steer_to_post(delta, windup_move_scale)
+            if _windup_progress() < windup_track_until:
+                _attack_dir = _dir_to_player()
+            if _state_timer <= 0.0:
+                _enter(State.ATTACK)
+
+        State.ATTACK:
+            velocity = _attack_dir * lunge_speed
+            _lunge_travelled += lunge_speed * delta
+            if _lunge_travelled >= lunge_distance:
+                _enter(State.RECOVER)
+
+        State.RECOVER, State.HITSTUN:
+            velocity = velocity.lerp(Vector3.ZERO, 1.0 - exp(-knockback_damping * delta))
+            if _state_timer <= 0.0:
+                _enter(State.APPROACH)
+
+
+## 攻击状态里移动完之后做什么（近战：看冲刺有没有撞到玩家）
+func _after_attack_move() -> void:
+    _check_lunge_hit()
+
+
+## 死的那一刻（射手在这里留下毒素）
+func _on_died() -> void:
+    pass
+
+
+## 头顶文字里的状态名，别的种类可以换
+func _state_name() -> String:
+    return STATE_LABELS[_state]
+
+
 func _check_lunge_hit() -> void:
     if _attack_landed:
         return
@@ -485,7 +505,7 @@ func _update_visuals() -> void:
         arrow = "↑ "
     elif rel_y < -label_height_threshold:
         arrow = "↓ "
-    _label.text = "%s%s  %d" % [arrow, STATE_LABELS[_state], ceili(health)]
+    _label.text = "%s%s  %d" % [arrow, _state_name(), ceili(health)]
     _label.modulate = color.lightened(0.3)
 
 

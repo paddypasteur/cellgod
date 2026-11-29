@@ -1,0 +1,14 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://scenes/enemy.tscn" id="1_enemy"]
+[ext_resource type="Script" path="res://scripts/enemy/shooter.gd" id="2_shooter"]
+
+[sub_resource type="CapsuleMesh" id="Mesh_shooter"]
+radius = 0.42
+height = 1.0
+
+[node name="Shooter" instance=ExtResource("1_enemy")]
+script = ExtResource("2_shooter")
+
+[node name="Mesh" parent="Visual" index="0"]
+mesh = SubResource("Mesh_shooter")

@@ -22,6 +22,8 @@ extends Node
 ##   lock      锁定状态变化；info = on / off / switch
 ##   wave      波次测试台：第几波开始；info = 波次/该波敌人数
 ##   run_end   一局结束；info = win|lose/到第几波/用时秒数
+##   toxin     在射手留下的毒素里掉血（每跳一条）；info = 掉了多少
+## hurt 的 info 里还可能有 shot（被射手的弹道打中）
 ## sample 的 info = L 表示当时处于锁定状态；hurt 的 info = locked 表示挨打时处于锁定状态
 ##   input     玩家按下攻击或闪避；info = 动作名（算"命中后到下一次输入的间隔"用）
 ## preset 列 = 当时在测的 A/B（2026-11-28 刃的软/硬 A/B 删除后暂时为空）；bounce 列 = 弹射能力开（1）/关（0）
@@ -161,12 +163,20 @@ func _on_dodge_saved() -> void:
 
 func _on_health_changed(current: float, _maximum: float) -> void:
     # 回满（被击倒重置）不算受击
-    if _last_health >= 0.0 and current < _last_health:
+    if _last_health >= 0.0 and current < _last_health and player.last_damage_source == "toxin":
+        # 毒素是持续伤害，单独记，不算"被打中"
+        _write("toxin", 0.0, NAN, -1, "%.1f" % (_last_health - current))
+    elif _last_health >= 0.0 and current < _last_health:
         var attacker: Enemy = _nearest_threat()
         var rel_y: float = NAN
         if attacker != null:
             rel_y = _windup_rel_y.get(attacker, attacker.global_position.y - player.global_position.y)
-        _write("hurt", 0.0, rel_y, -1, "locked" if player.get_lock_target() != null else "")
+        var tags: PackedStringArray = []
+        if player.get_lock_target() != null:
+            tags.append("locked")
+        if player.last_damage_source != "":
+            tags.append(player.last_damage_source)
+        _write("hurt", 0.0, rel_y, -1, "+".join(tags))
     _last_health = current
 
 

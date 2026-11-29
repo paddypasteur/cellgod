@@ -357,6 +357,8 @@ var arena_center: Vector3 = Vector3.ZERO
 var arena_radius: float = 20.0
 
 var health: float = 0.0
+## 正在结算的这一下伤害来自哪里（health_changed 发出时有效），给试玩记录分来源用
+var last_damage_source: String = ""
 var _invuln_timer: float = 0.0
 var _stun_timer: float = 0.0
 var _hurt_flash_timer: float = 0.0
@@ -1772,8 +1774,24 @@ func get_hud_hint() -> String:
     return hint
 
 
-## 敌人攻击命中时调用。返回 false 表示处于无敌时间、这一下没生效
-func take_damage(amount: float, knockback: Vector3) -> bool:
+## 持续伤害（射手死后留下的毒素）：只掉血，不硬直、不击退、不定格、不抖镜头，也不受无敌时间影响——
+## 否则每一跳都要冻一下画面。来源记成 toxin，试玩记录按它分开统计
+func take_dot(amount: float) -> void:
+    if amount <= 0.0 or health <= 0.0:
+        return
+    last_damage_source = "toxin"
+    health -= amount
+    _hurt_flash_timer = maxf(_hurt_flash_timer, hurt_flash_time * 0.4)
+    if health <= 0.0:
+        health = max_health
+        defeated.emit()
+    health_changed.emit(health, max_health)
+    last_damage_source = ""
+
+
+## 敌人攻击命中时调用。返回 false 表示处于无敌时间、这一下没生效。
+## source = 伤害来源（"" = 近战冲撞，"shot" = 射手的弹道），只给试玩记录用
+func take_damage(amount: float, knockback: Vector3, source: String = "") -> bool:
     if _iframe_timer > 0.0:
         if not _dodge_saved_once:
             _dodge_saved_once = true
@@ -1785,6 +1803,7 @@ func take_damage(amount: float, knockback: Vector3) -> bool:
     if _bouncing:
         _bouncing = false
         _end_chain("hurt")
+    last_damage_source = source
     health -= amount
     _invuln_timer = hurt_invuln_time
     _stun_timer = hurt_stun_time
@@ -1804,6 +1823,7 @@ func take_damage(amount: float, knockback: Vector3) -> bool:
         health = max_health
         defeated.emit()
     health_changed.emit(health, max_health)
+    last_damage_source = ""
     return true
 
 

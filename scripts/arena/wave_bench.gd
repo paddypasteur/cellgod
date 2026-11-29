@@ -14,6 +14,9 @@ signal run_ended(won: bool, wave: int, seconds: float)
 
 ## 每一波的敌人数（从第 1 波开始）
 @export var waves: PackedInt32Array = PackedInt32Array([2, 3, 4, 5, 6])
+## 每一波里有几只是射手（算在上面的总数里）。2026-11-29：先每波最多 1 只、和近战混编，第 1 波不放（先熟悉）。
+## 远程敌人一多就变成纯粹的挫败感，第一版宁少勿多。超出 waves 长度的部分按 0 算
+@export var shooter_waves: PackedInt32Array = PackedInt32Array([0, 1, 1, 1, 1])
 ## 开局、每两波之间的间隔（秒）
 @export var break_time: float = 3.0
 ## 新敌人出现在离玩家多远的地方（米），方向随机，上下也随机（球形战场）
@@ -21,6 +24,7 @@ signal run_ended(won: bool, wave: int, seconds: float)
 ## 出生方向的上下范围：-1..1 之间的高度分量上限。1 = 正上正下都可能
 @export_range(0.0, 1.0) var spawn_vertical_spread: float = 0.7
 @export var enemy_scene: PackedScene = preload("res://scenes/enemy.tscn")
+@export var shooter_scene: PackedScene = preload("res://scenes/shooter.tscn")
 
 enum Phase { BREAK, FIGHT, WON, LOST }
 
@@ -79,14 +83,15 @@ func _start_wave() -> void:
     _wave += 1
     _phase = Phase.FIGHT
     _alive = count
+    var shooters: int = mini(shooter_waves[_wave - 1] if _wave - 1 < shooter_waves.size() else 0, count)
     for i: int in count:
-        _spawn_enemy()
+        _spawn_enemy(i < shooters)
     wave_started.emit(_wave, count)
     _log("wave", "%d/%d" % [_wave, count])
 
 
-func _spawn_enemy() -> void:
-    var e := enemy_scene.instantiate() as Enemy
+func _spawn_enemy(shooter: bool = false) -> void:
+    var e := (shooter_scene if shooter else enemy_scene).instantiate() as Enemy
     # 测试台里敌人死了就是死了
     e.respawn_delay = 0.0
     var dir := Vector3(randf_range(-1.0, 1.0), randf_range(-spawn_vertical_spread, spawn_vertical_spread), randf_range(-1.0, 1.0))
